@@ -170,6 +170,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 }
 .connection-pill i, .chat-online i, .board-foot-note i { width: 7px; height: 7px; border-radius: 50%; background: #b4b7ac; }
 .connection-pill.connected { background: #e9f2e9; color: var(--green); }
+.connection-pill.ready { background: #fff7e2; color: #927d4c; }
 .connection-pill.connected i, .chat-online i, .board-foot-note i { background: #7db08b; box-shadow: 0 0 0 3px rgba(125, 176, 139, .14); }
 .connect-panel { width: min(100%, 660px); margin: 58px auto 45px; padding: 38px; }
 .card {
