@@ -3917,7 +3917,6 @@
     sendPacket({ type: 'challenge-rejected', challengeId: challenge.id });
     incomingChallenge = null;
     updatePreGameControls();
-    updatePreGameControls();
     connection = null;
     connectionRole = null;
     opponentId = '';
