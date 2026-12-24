@@ -35,19 +35,22 @@ Each browser maintains its own Chess.js game state. Legal moves and game events 
 
 ## Network reliability and TURN relay
 
-Remote Chess uses PeerJS for signaling and WebRTC for the browser-to-browser data channel. PeerJS's public signaling service is separate from TURN relaying; the PeerJS maintainers discontinued their free TURN service in December 2023. This repository therefore does not rely on that retired relay.
+Remote Chess uses PeerJS for signaling and WebRTC for the browser-to-browser data channel. Direct STUN connections can fail on campus, guest, or corporate networks that isolate devices or block peer-to-peer traffic. A TURN relay lets the browser route the chess data through a relay server when a direct route cannot be established.
 
-The app first tries a direct WebRTC route using STUN. For networks that block direct peer traffic (including some guest Wi-Fi networks), the Netlify deployment can provide a managed TURN relay:
+This project is hosted as a static site on **GitHub Pages through GitHub Actions**. GitHub Pages does not run server-side functions, so the site must not depend on a Netlify function or any other backend endpoint.
 
-1. Create a Metered TURN/Open Relay app and generate TURN credentials in its dashboard.
-2. In the Netlify project, add these environment variables:
-   - `METERED_APP_NAME`: the Metered app's subdomain/name (without `.metered.live`).
-   - `METERED_TURN_API_KEY`: the TURN credentials API key.
-3. Trigger a new Netlify deployment. The `/api/turn-credentials` function retrieves relay credentials server-side; the API key is never sent to the browser.
+To enable the Metered TURN relay:
 
-The app will show whether a TURN backup relay was loaded. Without these Netlify variables, direct connections are still attempted, but networks that require TURN may fail. Do not put the Metered API key in client-side JavaScript, HTML, or a committed file.
+1. Create a TURN credential in your Metered dashboard.
+2. Copy the Metered app name and that credential's **Credential API Key** (the key shown with the individual TURN credential). Do not use the account-level Secret Key. Metered documents the credential-scoped API key as safe for front-end use; it only retrieves the ICE servers for that one credential.
+3. In the GitHub repository, open **Settings → Secrets and variables → Actions → Variables** and add:
+   - `METERED_APP_NAME`: the app name, without `.metered.live`.
+   - `METERED_CREDENTIAL_API_KEY`: the credential-scoped API key.
+4. Push or merge to `main`. The GitHub Actions deployment creates `turn-config.js` in the published Pages artifact. The browser uses it to fetch the TURN ICE server list from Metered's credential endpoint, requesting the India region.
 
-The serverless endpoint in this repository is Netlify-specific. A GitHub Pages or other static-host deployment needs an equivalent server-side endpoint to provide TURN credentials securely.
+These are **GitHub Actions Variables**, not an account Secret Key. The Metered Credential API Key is intended to be delivered to the client. Never put your Metered account-level Secret Key in the repository or browser code.
+
+After deployment, the room status should say that a backup relay is ready. If no relay configuration is present, the app continues with direct STUN only and restrictive networks may still fail. The relay uses Metered's free monthly allowance, subject to the provider's current limits.
 
 ## Run locally
 

@@ -1450,13 +1450,36 @@
   async function loadIceConfiguration() {
     const iceServers = baseIceServers.slice();
     let relayReady = false;
+    const turnConfig = window.REMOTE_CHESS_TURN_CONFIG || {};
+    const appName = typeof turnConfig.appName === 'string' ? turnConfig.appName.trim() : '';
+    const apiKey = typeof turnConfig.apiKey === 'string' ? turnConfig.apiKey.trim() : '';
+
+    if (!appName || !apiKey) {
+      console.info('Metered TURN is not configured in this GitHub Pages deployment.');
+      return {
+        relayReady: false,
+        config: { iceServers: iceServers, sdpSemantics: 'unified-plan' }
+      };
+    }
+
+    if (!/^[A-Za-z0-9-]+$/.test(appName)) {
+      console.warn('Metered app name has an invalid format.');
+      return {
+        relayReady: false,
+        config: { iceServers: iceServers, sdpSemantics: 'unified-plan' }
+      };
+    }
 
     try {
+      const endpoint = new URL('https://' + appName + '.metered.live/api/v1/turn/credentials');
+      endpoint.searchParams.set('apiKey', apiKey);
+      endpoint.searchParams.set('region', 'india');
+
       const controller = new AbortController();
-      const timeout = window.setTimeout(function () { controller.abort(); }, 6000);
+      const timeout = window.setTimeout(function () { controller.abort(); }, 8000);
       let response;
       try {
-        response = await fetch('/api/turn-credentials', {
+        response = await fetch(endpoint.toString(), {
           method: 'GET',
           cache: 'no-store',
           headers: { 'Accept': 'application/json' },
@@ -1466,26 +1489,29 @@
         window.clearTimeout(timeout);
       }
 
-      if (response.ok) {
+      if (!response.ok) {
+        console.warn('Metered TURN credentials request failed:', response.status);
+      } else {
         const payload = await response.json();
-        const suppliedServers = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.iceServers) ? payload.iceServers : []);
+        const suppliedServers = Array.isArray(payload) ? payload :
+          (payload && Array.isArray(payload.iceServers) ? payload.iceServers : []);
         const validServers = suppliedServers.filter(isUsableIceServer);
         const includesTurn = validServers.some(function (server) {
           const urls = Array.isArray(server.urls) ? server.urls : [server.urls || server.url];
-          return urls.some(function (url) { return typeof url === 'string' && /^turns?:/i.test(url); });
+          return urls.some(function (url) {
+            return typeof url === 'string' && /^turns?:/i.test(url);
+          });
         });
 
         if (includesTurn) {
           validServers.forEach(function (server) { iceServers.push(server); });
           relayReady = true;
         } else {
-          console.warn('TURN credentials endpoint returned no usable TURN server.');
+          console.warn('Metered response did not contain a usable TURN server.');
         }
-      } else {
-        console.info('TURN relay endpoint is not configured or unavailable:', response.status);
       }
     } catch (error) {
-      console.info('TURN relay credentials could not be loaded; continuing with direct ICE:', error.message);
+      console.warn('Metered TURN credentials could not be loaded; continuing with direct ICE:', error.message);
     }
 
     return {
