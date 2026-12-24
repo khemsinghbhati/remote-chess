@@ -723,8 +723,10 @@
         !/^[A-Za-z0-9_-]{8,140}$/.test(snapshot.gameId) ||
         typeof snapshot.opponentId !== 'string' ||
         !/^[A-Za-z0-9]{1,64}$/.test(snapshot.opponentId) ||
-        snapshot.opponentId === playerId ||
-        (expectedOpponentId && snapshot.opponentId !== expectedOpponentId) ||
+        // A saved game of our own names the friend as opponent; a snapshot
+        // sent by the friend names us.
+        (expectedOpponentId ? snapshot.opponentId !== expectedOpponentId :
+          snapshot.opponentId === playerId) ||
         !['white', 'black'].includes(snapshot.myColour) ||
         typeof snapshot.fen !== 'string' || snapshot.fen.length > 120 ||
         !Array.isArray(snapshot.history) || snapshot.history.length > 600 ||
@@ -2076,6 +2078,7 @@
       el.gameLayout.classList.remove('game-over');
       el.gameOverCard.hidden = true;
       el.boardGameOverlay.hidden = true;
+      el.showResultButton.hidden = true;
       el.rematchPrompt.hidden = true;
       el.rematchSetupPanel.hidden = true;
       el.rematchButton.hidden = false;
@@ -2154,6 +2157,18 @@
       updatePreGameControls();
       el.incomingChallengePrompt.hidden = true;
       el.connectButton.disabled = false;
+      if (gameOver) {
+        pendingRematchId = null;
+        pendingRematchConfig = null;
+        incomingRematchId = null;
+        incomingRematchConfig = null;
+        el.rematchPrompt.hidden = true;
+        el.rematchSetupPanel.hidden = true;
+        el.gameOverCard.hidden = false;
+        el.rematchButton.hidden = false;
+        el.rematchButton.disabled = false;
+        el.rematchStatus.textContent = '';
+      }
 
       if (gameId && gameStarted && !gameOver) {
         persistGameSession();
@@ -2278,10 +2293,12 @@
           sendPacket({ type: 'challenge-rejected', challengeId: packet.challengeId });
           break;
         }
-        showConnectView();
-        if (gameId && gameStarted && !gameOver) {
-          sendPacket({ type: 'challenge-rejected', challengeId: packet.challengeId });
-          break;
+        if (gameOver) {
+          // The friend started afresh (for example after a reload), so leave
+          // the finished match before showing the new challenge.
+          const challengerId = opponentId;
+          resetMatchForRoom();
+          opponentId = challengerId;
         }
         showConnectView();
         incomingChallenge = {
@@ -2451,6 +2468,8 @@
         break;
 
       case 'resume-rejected':
+        // A browser with no saved game has nothing to reconcile.
+        if (!gameId) break;
         if (packet.gameId === gameId && packet.reason === 'game-ended' &&
             ['white', 'black', 'draw'].includes(packet.winner)) {
           // Reconcile the final position before showing the result. A peer may
@@ -2892,6 +2911,15 @@
 
   function renderBoardAnnotations(preview) {
     if (!annotationBoardElement || !annotationSvg) return;
+    // board.resize() and board.orientation() rebuild the squares, which drops
+    // the arrow layer and square marks. Put them back before drawing.
+    if (annotationSvg.parentNode !== annotationBoardElement) {
+      annotationBoardElement.appendChild(annotationSvg);
+    }
+    markedSquares.forEach(function (square) {
+      const squareElement = el.myBoard.querySelector('.square-' + square);
+      if (squareElement) squareElement.classList.add('square-user-marked');
+    });
     const rect = annotationBoardElement.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
 
@@ -3875,12 +3903,22 @@
     addChatMessage('Remote Chess', message, 'system');
   }
 
+  // A lone king can never mate, and a single bishop or knight cannot mate a
+  // lone king.
+  function canStillWinOnTime(colour) {
+    const pieces = [].concat.apply([], game.board()).filter(Boolean);
+    const own = pieces.filter(function (p) { return p.color === colour && p.type !== 'k'; });
+    const others = pieces.filter(function (p) { return p.color !== colour && p.type !== 'k'; });
+    if (own.length === 0) return false;
+    return !(others.length === 0 && own.length === 1 && (own[0].type === 'b' || own[0].type === 'n'));
+  }
+
   function finishOnTimeout(losingColor, notifyPeer) {
     if (gameOver || (losingColor !== 'w' && losingColor !== 'b')) return;
     if (notifyPeer) sendPacket({ type: 'timeout', gameId: gameId, losingColor: losingColor });
 
-    if (game.insufficient_material()) {
-      finishGame('draw', 'Time ran out, but neither side had enough material to checkmate. It is a draw.');
+    if (game.insufficient_material() || !canStillWinOnTime(losingColor === 'w' ? 'b' : 'w')) {
+      finishGame('draw', 'Time ran out, but there was not enough material to checkmate. It is a draw.');
       return;
     }
 
@@ -4532,11 +4570,14 @@
         return;
       }
       if (gameId && gameStarted && !gameOver && savedGameSession && savedGameSession.opponentId) {
-        el.toConnectID.value = savedGameSession.opponentId;
-        if (playerId < savedGameSession.opponentId) {
-          setConnectionStatus('Your saved game is ready. Reconnecting with ' + savedGameSession.opponentId + '…', 'ready');
+        const savedOpponentId = savedGameSession.opponentId;
+        el.toConnectID.value = savedOpponentId;
+        if (playerId < savedOpponentId) {
+          setConnectionStatus('Your saved game is ready. Reconnecting with ' + savedOpponentId + '…', 'ready');
           window.setTimeout(function () {
-            if (!connection || !connection.open) connectToOpponent(savedGameSession.opponentId);
+            if (gameStarted && !gameOver && (!connection || !connection.open)) {
+              connectToOpponent(savedOpponentId);
+            }
           }, 350);
         } else {
           el.abandonSavedGameButton.hidden = false;
@@ -4549,6 +4590,11 @@
     });
 
     peer.on('connection', function (conn) {
+      // Opening a connection from someone else would clear the unfinished game.
+      if (gameId && gameStarted && !gameOver && conn.peer !== opponentId) {
+        conn.close();
+        return;
+      }
       if (connection && connection !== conn) {
         if ((connection.open || connection.isNativeFallback) &&
             gameOver && !gameStarted) {
@@ -4664,7 +4710,10 @@
   });
 
   window.addEventListener('resize', function () {
+    // A redraw replaces the squares, so drop any drag that refers to the old ones.
+    cancelActiveBoardInteractions();
     if (board) board.resize();
     renderBoardAnnotations();
+    updateHighlights();
   });
 }());
