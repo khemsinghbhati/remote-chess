@@ -4,13 +4,15 @@ A little place to play chess with a friend. Remote Chess is a lightweight, brows
 
 ## Play
 
+Open the app and enter your chess room; a unique player code is assigned automatically by PeerJS and saved in that browser for future visits. Share that code with your friend, then enter your friend's code to send a challenge. You no longer need to choose or type your own code.
+
 **GitHub Pages URL (after activation):** https://khemsinghbhati.github.io/remote-chess/
 
 To publish it, enable GitHub Pages once in **Settings → Pages → Build and deployment → Source → GitHub Actions**. The workflow in this repository then deploys the site automatically whenever code is pushed to `main`.
 
 ## Features
 
-- Private player codes, challenge acceptance, and selectable White, Black, or Random colour preferences.
+- Automatically assigned unique player codes, challenge acceptance, and selectable White, Black, or Random colour preferences.
 - Automatic PeerJS/WebRTC connections with an independent native WebRTC fallback.
 - Legal chess moves powered by Chess.js.
 - Drag-and-drop on desktop and touch screens, with tap-to-select and tap-to-move retained on mobile.
@@ -43,7 +45,7 @@ Each browser saves its active game in its own local storage: the game ID, full m
 
 Moves are assigned a game ID and move number. The receiver applies a move once, saves the updated position, and then acknowledges it. Until that acknowledgement arrives, the sender retries the move. A repeated move is recognised from the stored history and acknowledged again rather than applied twice. This also lets a missed move be recovered after a connection drop or reload.
 
-Recovery is browser-local, not cloud backup: each device must retain its site storage and use the same player code. Clearing site data, changing browsers/devices, or losing both local copies can still remove the saved match. The clocks continue to account for elapsed time while a page is closed; reloading does not pause a timed game.
+Recovery is browser-local, not cloud backup: each device must retain its site storage and its automatically assigned player code. Clearing site data, changing browsers/devices, or losing both local copies can still remove the saved match. The clocks continue to account for elapsed time while a page is closed; reloading does not pause a timed game.
 
 ## Direct peer-to-peer networking
 
