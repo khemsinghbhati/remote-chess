@@ -1034,7 +1034,10 @@
         gameId: gameId,
         reason: 'game-ended',
         winner: gameResult ? gameResult.winner : 'draw',
-        message: gameResult ? gameResult.message : 'This game has already ended.'
+        message: gameResult ? gameResult.message : 'This game has already ended.',
+        fen: game.fen(),
+        history: game.history(),
+        currentPly: currentPly
       });
       return;
     }
@@ -2327,10 +2330,32 @@
 
       case 'game-end': {
         if (gameOver || !gameStarted || packet.gameId !== gameId) break;
-        const terminal = getTerminalResult();
-        if (!terminal) {
-          sendPacket({ type: 'sync-request', gameId: gameId });
-        } else if (['white', 'black', 'draw'].includes(packet.winner) &&
+        let terminal = getTerminalResult();
+        if (!terminal && Array.isArray(packet.history) && typeof packet.fen === 'string' &&
+            packet.history.length <= 600 && packet.currentPly === packet.history.length &&
+            isHistoryPrefix(game.history(), packet.history)) {
+          const finalPosition = new Chess();
+          let valid = true;
+          for (const san of packet.history) {
+            if (typeof san !== 'string' || san.length > 20 || !finalPosition.move(san)) {
+              valid = false;
+              break;
+            }
+          }
+          if (valid && finalPosition.fen() === packet.fen) {
+            cancelActiveBoardInteractions();
+            game = finalPosition;
+            currentPly = packet.history.length;
+            const moves = game.history({ verbose: true });
+            const last = moves.length ? moves[moves.length - 1] : null;
+            lastMove = last ? { from: last.from, to: last.to } : null;
+            selectedSquare = null;
+            pendingPremove = null;
+            if (board) setBoardPosition(game.fen());
+            terminal = getTerminalResult();
+          }
+        }
+        if (terminal && ['white', 'black', 'draw'].includes(packet.winner) &&
             packet.winner === terminal.winner) {
           finishGame(packet.winner, safeText(packet.message, 300) || terminal.message, false, true);
         } else {
@@ -2358,6 +2383,31 @@
       case 'resume-rejected':
         if (packet.gameId === gameId && packet.reason === 'game-ended' &&
             ['white', 'black', 'draw'].includes(packet.winner)) {
+          // Reconcile the final position before showing the result. A peer may
+          // have been offline for several moves when the other side finished.
+          if (Array.isArray(packet.history) && typeof packet.fen === 'string' &&
+              packet.history.length <= 600 && packet.currentPly === packet.history.length) {
+            const completed = new Chess();
+            let valid = true;
+            for (const san of packet.history) {
+              if (typeof san !== 'string' || san.length > 20 || !completed.move(san)) {
+                valid = false;
+                break;
+              }
+            }
+            if (valid && completed.fen() === packet.fen &&
+                isHistoryPrefix(game.history(), packet.history)) {
+              cancelActiveBoardInteractions();
+              game = completed;
+              currentPly = packet.history.length;
+              const moves = game.history({ verbose: true });
+              const last = moves.length ? moves[moves.length - 1] : null;
+              lastMove = last ? { from: last.from, to: last.to } : null;
+              selectedSquare = null;
+              pendingPremove = null;
+              if (board) setBoardPosition(game.fen());
+            }
+          }
           finishGame(packet.winner, safeText(packet.message, 300) || 'This game has already ended.', false);
         } else {
           setConnectionStatus(
@@ -2482,16 +2532,37 @@
         break;
 
       case 'sync-request':
-        if (!gameId || packet.gameId !== gameId || !gameStarted || gameOver) break;
+        if (!gameId || packet.gameId !== gameId) break;
         sendPacket({
           type: 'state',
           gameId: gameId,
-          snapshot: createGameSnapshot(),
           fen: game.fen(),
           history: game.history(),
+          currentPly: currentPly,
           clockState: GameClock.snapshot(),
           clockCapturedAt: Date.now()
         });
+        if (gameOver && gameResult) {
+          sendPacket({
+            type: 'game-end',
+            gameId: gameId,
+            winner: gameResult.winner,
+            message: gameResult.message,
+            fen: game.fen(),
+            history: game.history(),
+            currentPly: currentPly
+          });
+        } else if (gameStarted) {
+          sendPacket({
+            type: 'state',
+            gameId: gameId,
+            snapshot: createGameSnapshot(),
+            fen: game.fen(),
+            history: game.history(),
+            clockState: GameClock.snapshot(),
+            clockCapturedAt: Date.now()
+          });
+        }
         break;
 
       case 'state':
@@ -2636,14 +2707,17 @@
     for (const san of packet.history) {
       if (typeof san !== 'string' || san.length > 20 || !replacement.move(san)) return;
     }
-    if (replacement.fen() !== packet.fen || packet.history.length < currentPly) return;
+    if (replacement.fen() !== packet.fen || packet.history.length < currentPly ||
+        !isHistoryPrefix(game.history(), packet.history)) return;
     // Wall-clock timestamps are local-device data; use the peer's clock snapshot as sent.
     const remoteClock = packet.clockState;
     if (GameClock.isEnabled() && !GameClock.canApplyRemoteState(remoteClock)) return;
     if (GameClock.isEnabled()) GameClock.applyRemoteState(remoteClock);
+    cancelActiveBoardInteractions();
     game = replacement;
     gameSyncReady = true;
     currentPly = packet.history.length;
+    pendingPremove = null;
     const verboseHistory = game.history({ verbose: true });
     const latestMove = verboseHistory.length ? verboseHistory[verboseHistory.length - 1] : null;
     lastMove = latestMove ? { from: latestMove.from, to: latestMove.to } : null;
@@ -3612,7 +3686,10 @@
         type: 'game-end',
         gameId: gameId,
         winner: winner,
-        message: safeText(message, 300)
+        message: safeText(message, 300),
+        fen: game.fen(),
+        history: game.history(),
+        currentPly: currentPly
       });
     }
     gameOver = true;
