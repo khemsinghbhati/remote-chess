@@ -5,10 +5,10 @@
 (function () {
   'use strict';
 
-  const playerId = (localStorage.getItem('myID') || '').trim();
-  if (!/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/.test(playerId)) {
-    window.location.replace('index.html');
-    return;
+  let playerId = (localStorage.getItem('myID') || '').trim();
+  if (!/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/.test(playerId) || playerId.length > 64) {
+    try { localStorage.removeItem('myID'); } catch (error) {}
+    playerId = '';
   }
 
   const el = {
@@ -106,7 +106,7 @@
   let gameResult = null;
   const GAME_SESSION_VERSION = 1;
   const MOVE_RETRY_INTERVAL_MS = 1200;
-  const GAME_SESSION_STORAGE_KEY = 'remoteChessGame:' + playerId;
+  let GAME_SESSION_STORAGE_KEY = playerId ? 'remoteChessGame:' + playerId : '';
   let board = null;
   let gameOver = false;
   let selectedSquare = null;
@@ -1743,8 +1743,8 @@
   }
 
   function connectToOpponent(rawId) {
-    const targetId = safeText(rawId.trim(), 24);
-    if (!/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/.test(targetId)) {
+    const targetId = safeText(rawId.trim(), 64);
+    if (!/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/.test(targetId) || targetId.length > 64) {
       el.connectError.classList.add('visible');
       el.toConnectID.setAttribute('aria-invalid', 'true');
       el.toConnectID.focus();
@@ -3428,7 +3428,8 @@
 
     const network = getIceConfiguration();
     setConnectionStatus('Opening your room and preparing automatic network discovery…');
-    peer = new Peer(playerId, {
+    const needsAutomaticPlayerId = !playerId;
+    peer = new Peer(playerId || undefined, {
       debug: 2,
       config: network.config
     });
@@ -3442,7 +3443,26 @@
     peer.on('open', function (id) {
       window.clearTimeout(peerStartupTimer);
       peerStartupTimer = null;
+
+      if (needsAutomaticPlayerId) {
+        if (!/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/.test(id) || id.length > 64) {
+          setConnectionStatus('The connection service returned an invalid player code. Please reload and try again.', 'error');
+          try { peer.destroy(); } catch (error) {}
+          return;
+        }
+        playerId = id;
+        GAME_SESSION_STORAGE_KEY = 'remoteChessGame:' + playerId;
+        try {
+          localStorage.setItem('myID', playerId);
+        } catch (error) {
+          console.warn('Could not save the automatically assigned player code:', error);
+        }
+        restoreSavedGame();
+        initializeNativeSignaling();
+      }
+
       el.playerID.textContent = id;
+      el.copyIDButton.disabled = false;
       if (gameId && savedGameSession && savedGameSession.opponentId) {
         el.toConnectID.value = savedGameSession.opponentId;
         if (playerId < savedGameSession.opponentId) {
@@ -3494,7 +3514,7 @@
 
       const messages = {
         'peer-unavailable': 'That player code is not online. Check the code and try again.',
-        'unavailable-id': 'That player code is already in use. Choose a different code.',
+        'unavailable-id': 'This player code is already active in another browser tab. Close the other room or retry.',
         'invalid-id': 'That player code is not valid. Return to the room and choose another one.',
         'network': 'Could not reach the PeerJS signaling service. Both devices need internet access.',
         'socket-error': 'The signaling connection was blocked or interrupted by the network.',
@@ -3517,8 +3537,12 @@
     });
   }
 
-  restoreSavedGame();
-  initializeNativeSignaling();
+  // Returning players keep their saved code so friends and interrupted games
+  // can find the same room. New players receive a unique ID from PeerServer.
+  if (playerId) {
+    restoreSavedGame();
+    initializeNativeSignaling();
+  }
   initializePeer();
 
   window.addEventListener('pagehide', function () {
