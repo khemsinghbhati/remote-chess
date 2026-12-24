@@ -97,6 +97,10 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .automatic-code-title { margin: 0 0 8px; color: var(--ink); font-weight: 700; }
 .automatic-code-copy { margin: 0; color: #77796f; font-size: .9rem; line-height: 1.6; }
 .automatic-room-card .button { margin-top: 18px; }
+.fresh-room-code-card { margin-top: 16px; }
+.fresh-room-code-card[hidden] { display: none !important; }
+.fresh-room-code-help { margin: 6px 0 0; color: #77796f; font-size: .76rem; line-height: 1.45; }
+#resetRoomButton { white-space: nowrap; }
 .join-card label, .connect-form label { display: block; margin-bottom: 11px; font-size: .84rem; font-weight: 700; color: #55594f; }
 .input-row { display: flex; align-items: center; gap: 10px; }
 .input-icon { display: none; }
