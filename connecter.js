@@ -991,10 +991,6 @@
       cancelActiveBoardInteractions();
       game = validated.game;
       currentPly = remoteHistory.length;
-      if (!sameControl) {
-        GameClock.stop();
-        if (!GameClock.configure(validated.timeControl)) return 'invalid';
-      }
       selectedTimeControl = validated.timeControl;
       selectedSquare = null;
       pendingPremove = null;
