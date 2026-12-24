@@ -49,8 +49,7 @@
     opponentColour: document.getElementById('opponentColour'),
     youLabel: document.getElementById('youLabel'),
     yourColour: document.getElementById('yourColour'),
-    turnStatus: document.getElementById('turnStatus'),
-    turnCard: document.getElementById('turnCard'),
+    youStrip: document.querySelector('.you-strip'),
     moveCount: document.getElementById('moveCount'),
     boardHint: document.getElementById('boardHint'),
     promotionPanel: document.getElementById('promotionPanel'),
@@ -633,7 +632,7 @@
     connectionRole = role;
     opponentId = conn.peer || '';
     attachPeerConnectionDiagnostics(conn);
-    setConnectionStatus('Connecting to ' + opponentId + '…');
+    setConnectionStatus('Testing local-network and internet routes to ' + opponentId + '…');
 
     let didOpen = false;
     connectionAttemptTimer = window.setTimeout(function () {
@@ -835,7 +834,7 @@
           GameClock.configure(selectedTimeControl);
           updateTimeControlUi();
           setConnectedUi();
-          pingAndBounce(el.turnCard);
+          pingAndBounce(el.youStrip);
           sendPacket({ type: 'ready', protocol: 3 });
           if (readyReceived && myColour === 'white') startAuthoritativeGame();
         }
@@ -952,7 +951,7 @@
           const config = pendingRematchConfig;
           pendingRematchConfig = null;
           startRematch(packet.requestId, config.requesterColour, config.timeControl);
-          pingAndBounce(el.turnCard);
+          pingAndBounce(el.youStrip);
         }
         break;
 
@@ -1048,7 +1047,9 @@
     if (GameClock.isEnabled()) GameClock.applyRemoteState(packet.clockState);
     game = replacement;
     currentPly = packet.history.length;
-    lastMove = null;
+    const verboseHistory = game.history({ verbose: true });
+    const latestMove = verboseHistory.length ? verboseHistory[verboseHistory.length - 1] : null;
+    lastMove = latestMove ? { from: latestMove.from, to: latestMove.to } : null;
     selectedSquare = null;
     gameOver = false;
     if (board) board.position(game.fen());
@@ -1611,17 +1612,12 @@
       return;
     }
     if (!gameStarted) {
-      el.turnStatus.textContent = 'Preparing game…';
-      el.turnCard.classList.remove('your-turn');
       el.boardHint.textContent = 'Waiting for both players to sync the time control.';
       updateControlAvailability();
       GameClock.render();
       return;
     }
-    const myTurn = isPlayersTurn();
-    el.turnStatus.textContent = myTurn ? 'Your move' : 'Friend’s move';
-    el.turnCard.classList.toggle('your-turn', myTurn);
-    el.boardHint.textContent = myTurn ? 'Your turn — make a thoughtful move.' : 'Your friend is thinking…';
+    el.boardHint.textContent = 'Last move is highlighted on the board.';
     updateControlAvailability();
     GameClock.render();
 
@@ -1666,8 +1662,6 @@
     el.boardGameOverlay.hidden = false;
     el.gameOverTitle.textContent = winner === 'draw' ? 'A friendly draw!' : (winner === myColour ? 'You did it!' : 'Good game!');
     el.gameOverMessage.textContent = message;
-    el.turnStatus.textContent = 'Game over';
-    el.turnCard.classList.remove('your-turn');
     el.boardHint.textContent = 'That was a good game. Fancy another?';
     el.rematchButton.disabled = false;
     el.rematchStatus.textContent = '';
@@ -1769,7 +1763,7 @@
       protocol: 3,
       challengeId: challenge.id
     })) return;
-    bounceElement(el.turnCard);
+    bounceElement(el.youStrip);
     sendPacket({ type: 'ready', protocol: 3 });
   }
 
@@ -1845,7 +1839,7 @@
     incomingRematchConfig = null;
     el.rematchPrompt.hidden = true;
     startRematch(requestId, otherColour(config.requesterColour), config.timeControl);
-    bounceElement(el.turnCard);
+    bounceElement(el.youStrip);
   }
 
   function declineRematch() {
@@ -1901,7 +1895,7 @@
       board.orientation(myColour);
       board.position(game.fen());
     }
-    el.turnStatus.textContent = 'Preparing next game…';
+    el.boardHint.textContent = 'Waiting for both players to sync the time control.';
     addChatMessage('Remote Chess', 'The rematch is ready. Good luck!', 'system');
     updateHighlights();
     updateGameUi();
@@ -2050,21 +2044,29 @@
   setRematchTimeControl(rematchTimeControl.minutes, rematchTimeControl.increment);
   updateControlAvailability();
 
-  // PeerJS is used only for signaling. Game traffic is always peer-to-peer;
-  // no TURN relay is configured. LAN-only mode gathers local host candidates only.
-  // No TURN relay is configured. PeerJS only handles signaling; once
-  // connected, moves and chat travel directly over the WebRTC data channel.
-  const directIceServers = [
-    { urls: 'stun:stun.l.google.com:19302' }
+  // ICE automatically checks local host candidates and server-reflexive
+  // candidates. Multiple STUN endpoints improve route discovery when one
+  // provider is unreachable; a small candidate pool starts gathering before
+  // the user initiates a challenge. Local host candidates remain enabled.
+  //
+  // This static GitHub Pages client has no TURN credentials. If a network
+  // isolates wireless clients or blocks every direct ICE path, only a TURN
+  // relay can bridge the devices; STUN cannot relay traffic.
+  const automaticIceServers = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' }
   ];
 
   function getIceConfiguration() {
-    console.info('Remote Chess connection mode: direct peer-to-peer (no TURN relay).');
+    console.info('Remote Chess network mode: automatic LAN + multi-STUN ICE discovery.');
     return {
-      mode: 'direct-p2p',
+      mode: 'automatic-direct',
       config: {
-        iceServers: directIceServers.slice(),
+        iceServers: automaticIceServers.slice(),
         iceTransportPolicy: 'all',
+        iceCandidatePoolSize: 4,
         sdpSemantics: 'unified-plan'
       }
     };
@@ -2159,7 +2161,7 @@
     }
 
     const network = getIceConfiguration();
-    setConnectionStatus('Opening your room for a direct peer-to-peer game…');
+    setConnectionStatus('Opening your room and preparing automatic network discovery…');
     peer = new Peer(playerId, {
       debug: 2,
       config: network.config
