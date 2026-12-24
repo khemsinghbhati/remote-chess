@@ -1,403 +1,760 @@
-var game = new Chess();
+/* Remote Chess
+ * Peer-to-peer browser chess. Chess.js owns the rules and game state;
+ * Chessboard.js renders the board; PeerJS carries typed game/chat messages.
+ */
+(function () {
+  'use strict';
 
-function makeid() {
- return localStorage.getItem("myID");
-}
+  const playerId = (localStorage.getItem('myID') || '').trim();
+  if (!/^[A-Za-z0-9_-]{3,24}$/.test(playerId)) {
+    window.location.replace('index.html');
+    return;
+  }
 
-var peer = new Peer(makeid());
-var Conn;
-let me;
-let him;
-let myCol='white';
-var lastSquareClicked;
-var lastSquareHovered;
-var drawNotificationActive = false;
-//let toSend=false;
-peer.on('open', function(id) {
-    //alert("hello")
-    let playerID =  document.getElementById("playerID");
-    playerID.append(id);
-    me=id;
+  const el = {
+    playerID: document.getElementById('playerID'),
+    copyIDButton: document.getElementById('copyIDButton'),
+    connectPanel: document.getElementById('connectPanel'),
+    connectForm: document.getElementById('connectForm'),
+    toConnectID: document.getElementById('toConnectID'),
+    connectButton: document.getElementById('connectButton'),
+    connectError: document.getElementById('connectError'),
+    connectionStatus: document.getElementById('connectionStatus'),
+    connectionPill: document.getElementById('connectionPill'),
+    connectionPillText: document.getElementById('connectionPillText'),
+    gameShell: document.getElementById('gameShell'),
+    myBoard: document.getElementById('myBoard'),
+    opponentLabel: document.getElementById('opponentLabel'),
+    opponentColour: document.getElementById('opponentColour'),
+    youLabel: document.getElementById('youLabel'),
+    yourColour: document.getElementById('yourColour'),
+    turnStatus: document.getElementById('turnStatus'),
+    turnCard: document.getElementById('turnCard'),
+    moveCount: document.getElementById('moveCount'),
+    boardHint: document.getElementById('boardHint'),
+    promotionPanel: document.getElementById('promotionPanel'),
+    drawButton: document.getElementById('drawButton'),
+    resignButton: document.getElementById('resignButton'),
+    drawPrompt: document.getElementById('drawPrompt'),
+    acceptDrawButton: document.getElementById('acceptDrawButton'),
+    declineDrawButton: document.getElementById('declineDrawButton'),
+    rematchPrompt: document.getElementById('rematchPrompt'),
+    acceptRematchButton: document.getElementById('acceptRematchButton'),
+    declineRematchButton: document.getElementById('declineRematchButton'),
+    gameOverCard: document.getElementById('gameOverCard'),
+    gameOverTitle: document.getElementById('gameOverTitle'),
+    gameOverMessage: document.getElementById('gameOverMessage'),
+    rematchButton: document.getElementById('rematchButton'),
+    rematchStatus: document.getElementById('rematchStatus'),
+    chatForm: document.getElementById('chatForm'),
+    chatInput: document.getElementById('chatInput'),
+    chatLog: document.getElementById('chatLog'),
+    toast: document.getElementById('toast')
+  };
+
+  let peer = null;
+  let connection = null;
+  let opponentId = '';
+  let myColour = 'white';
+  let game = new Chess();
+  let board = null;
+  let gameOver = false;
+  let selectedSquare = null;
+  let lastMove = null;
+  let promotionChoice = 'q';
+  let drawOfferSent = false;
+  let incomingDrawOffer = false;
+  let pendingRematchId = null;
+  let incomingRematchId = null;
+  let lastRematchId = null;
+  let suppressBoardClickUntil = 0;
+  let toastTimer = null;
+
+  const sideCode = function (colour) { return colour === 'white' ? 'w' : 'b'; };
+  const otherColour = function (colour) { return colour === 'white' ? 'black' : 'white'; };
+  const safeText = function (value, maxLength) {
+    return typeof value === 'string' ? value.slice(0, maxLength || 500) : '';
+  };
+
+  el.playerID.textContent = playerId;
+
+  function setConnectionStatus(message, kind) {
+    el.connectionStatus.textContent = message;
+    el.connectionStatus.classList.toggle('error', kind === 'error');
+    el.connectionStatus.classList.toggle('success', kind === 'success');
+    el.connectionPill.classList.toggle('connected', kind === 'success');
+    el.connectionPillText.textContent = kind === 'success' ? 'Connected' : (kind === 'error' ? 'Connection issue' : 'Connecting…');
+  }
+
+  function showToast(message, kind) {
+    window.clearTimeout(toastTimer);
+    el.toast.textContent = message;
+    el.toast.classList.toggle('error', kind === 'error');
+    el.toast.classList.add('visible');
+    toastTimer = window.setTimeout(function () { el.toast.classList.remove('visible'); }, 2600);
+  }
+
+  function addChatMessage(sender, message, type) {
+    const welcome = el.chatLog.querySelector('.chat-welcome');
+    if (welcome) welcome.remove();
+
+    const item = document.createElement('div');
+    item.className = 'chat-message' + (type === 'mine' ? ' mine' : '') + (type === 'system' ? ' system' : '');
+
+    if (type !== 'system') {
+      const meta = document.createElement('span');
+      meta.className = 'message-meta';
+      meta.textContent = sender + ' · ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      item.appendChild(meta);
+    }
+
+    const body = document.createElement('span');
+    body.className = 'message-body';
+    body.textContent = message;
+    item.appendChild(body);
+    el.chatLog.appendChild(item);
+
+    while (el.chatLog.children.length > 70) {
+      el.chatLog.removeChild(el.chatLog.firstElementChild);
+    }
+    el.chatLog.scrollTop = el.chatLog.scrollHeight;
+  }
+
+  function sendPacket(packet) {
+    if (!connection || !connection.open) {
+      showToast('Your connection is not ready yet.', 'error');
+      return false;
+    }
+    try {
+      connection.send(packet);
+      return true;
+    } catch (error) {
+      console.error('Could not send peer message:', error);
+      setConnectionStatus('The connection was interrupted. Please reconnect.', 'error');
+      return false;
+    }
+  }
+
+  function setConnectedUi() {
+    el.connectPanel.hidden = true;
+    el.gameShell.hidden = false;
+    el.opponentLabel.textContent = opponentId || 'Opponent';
+    el.opponentColour.textContent = otherColour(myColour).charAt(0).toUpperCase() + otherColour(myColour).slice(1);
+    el.youLabel.textContent = playerId;
+    el.yourColour.textContent = myColour.charAt(0).toUpperCase() + myColour.slice(1);
+    setConnectionStatus('You are connected with ' + opponentId + '. Have a lovely game!', 'success');
+    addChatMessage('Remote Chess', 'You are connected. Good luck, and have fun!', 'system');
+    initializeBoard();
+    updateGameUi();
+  }
+
+  function initializeBoard() {
+    const config = {
+      draggable: true,
+      position: game.fen(),
+      orientation: myColour,
+      showNotation: true,
+      pieceTheme: 'img/chesspieces/wikipedia/{piece}.png',
+      onDragStart: onDragStart,
+      onDrop: onDrop,
+      onSnapEnd: onSnapEnd
+    };
+    board = Chessboard('myBoard', config);
+    el.myBoard.addEventListener('click', handleBoardClick);
+    window.requestAnimationFrame(function () {
+      if (board) board.resize();
+      updateHighlights();
+    });
+  }
+
+  function attachConnection(conn, colour) {
+    if (connection && connection !== conn && connection.open) {
+      conn.close();
+      return;
+    }
+
+    connection = conn;
+    myColour = colour;
+    opponentId = conn.peer || '';
+    setConnectionStatus('Connecting to ' + opponentId + '…');
+
+    conn.on('open', function () {
+      if (connection !== conn) return;
+      game = new Chess();
+      gameOver = false;
+      pendingRematchId = null;
+      incomingRematchId = null;
+      drawOfferSent = false;
+      incomingDrawOffer = false;
+      setConnectedUi();
+      sendPacket({ type: 'hello', protocol: 1 });
+    });
+
+    conn.on('data', function (packet) {
+      if (connection === conn) handlePacket(packet);
+    });
+
+    conn.on('close', function () {
+      if (connection !== conn) return;
+      connection = null;
+      setConnectionStatus('Your friend disconnected. Return to the room and reconnect to play again.', 'error');
+      if (board && !gameOver) {
+        el.boardHint.textContent = 'Connection lost — the board is paused.';
+      }
+      updateControlAvailability();
+      addChatMessage('Remote Chess', 'The other player has disconnected.', 'system');
+    });
+
+    conn.on('error', function (error) {
+      console.error('Peer connection error:', error);
+      setConnectionStatus('Could not keep this connection open. Try reconnecting.', 'error');
+    });
+  }
+
+  function connectToOpponent(rawId) {
+    const targetId = safeText(rawId.trim(), 24);
+    if (!/^[A-Za-z0-9_-]{3,24}$/.test(targetId)) {
+      el.connectError.classList.add('visible');
+      el.toConnectID.setAttribute('aria-invalid', 'true');
+      el.toConnectID.focus();
+      return;
+    }
+    if (targetId === playerId) {
+      showToast('That is your own player code!', 'error');
+      return;
+    }
+    if (!peer || !peer.open) {
+      setConnectionStatus('Your room is still opening. Try again in a moment.', 'error');
+      return;
+    }
+
+    el.connectError.classList.remove('visible');
+    el.toConnectID.removeAttribute('aria-invalid');
+    el.connectButton.disabled = true;
+    setConnectionStatus('Sending your invite to ' + targetId + '…');
+    const conn = peer.connect(targetId, { reliable: true });
+    attachConnection(conn, 'white');
+  }
+
+  function handlePacket(packet) {
+    if (!packet || typeof packet !== 'object' || typeof packet.type !== 'string') {
+      console.warn('Ignored malformed peer packet.');
+      return;
+    }
+
+    switch (packet.type) {
+      case 'hello':
+        if (packet.protocol !== 1) {
+          setConnectionStatus('The other browser is using an incompatible version.', 'error');
+        }
+        break;
+
+      case 'move':
+        receiveMove(packet);
+        break;
+
+      case 'chat': {
+        const message = safeText(packet.message, 500);
+        if (message.trim()) addChatMessage(opponentId || 'Friend', message, 'theirs');
+        break;
+      }
+
+      case 'draw-offer':
+        if (!gameOver) {
+          incomingDrawOffer = true;
+          el.drawPrompt.hidden = false;
+          showToast('Your friend offered a draw.');
+          addChatMessage('Remote Chess', 'Your friend offered a draw.', 'system');
+        }
+        break;
+
+      case 'draw-accept':
+        if (!gameOver) finishGame('draw', 'Draw agreed. Good game!');
+        break;
+
+      case 'draw-decline':
+        drawOfferSent = false;
+        el.drawButton.disabled = gameOver;
+        addChatMessage('Remote Chess', 'Your draw offer was declined.', 'system');
+        showToast('Your friend wants to keep playing.');
+        break;
+
+      case 'resign':
+        if (!gameOver) finishGame(myColour, 'Your friend resigned. You win this one!');
+        break;
+
+      case 'rematch-request':
+        if (gameOver && typeof packet.requestId === 'string' && packet.requestId !== lastRematchId) {
+          incomingRematchId = packet.requestId;
+          el.rematchPrompt.hidden = false;
+          addChatMessage('Remote Chess', 'Your friend would like a rematch.', 'system');
+        }
+        break;
+
+      case 'rematch-accept':
+        if (gameOver && packet.requestId === pendingRematchId) {
+          startRematch(packet.requestId);
+        }
+        break;
+
+      case 'rematch-decline':
+        if (packet.requestId === pendingRematchId) {
+          pendingRematchId = null;
+          el.rematchButton.disabled = false;
+          el.rematchStatus.textContent = 'Your friend declined this time.';
+          addChatMessage('Remote Chess', 'Your rematch request was declined.', 'system');
+        }
+        break;
+
+      case 'sync-request':
+        sendPacket({ type: 'state', fen: game.fen(), moveCount: game.history().length });
+        break;
+
+      case 'state':
+        receiveState(packet);
+        break;
+
+      default:
+        console.warn('Ignored unknown peer message type:', packet.type);
+    }
+  }
+
+  function receiveMove(packet) {
+    if (gameOver) return;
+    if (typeof packet.from !== 'string' || !/^[a-h][1-8]$/.test(packet.from) ||
+        typeof packet.to !== 'string' || !/^[a-h][1-8]$/.test(packet.to) ||
+        !['q', 'r', 'b', 'n'].includes(packet.promotion)) {
+      sendPacket({ type: 'sync-request' });
+      return;
+    }
+
+    const expectedPly = game.history().length + 1;
+    if (typeof packet.ply === 'number' && packet.ply !== expectedPly) {
+      sendPacket({ type: 'sync-request' });
+      return;
+    }
+    if (game.turn() !== sideCode(otherColour(myColour))) {
+      sendPacket({ type: 'sync-request' });
+      return;
+    }
+
+    const move = game.move({ from: packet.from, to: packet.to, promotion: packet.promotion });
+    if (!move) {
+      sendPacket({ type: 'sync-request' });
+      return;
+    }
+
+    lastMove = { from: move.from, to: move.to };
+    selectedSquare = null;
+    if (board) board.position(game.fen());
+    updateHighlights();
+    updateGameUi();
+    addChatMessage('Remote Chess', (opponentId || 'Your friend') + ' played ' + move.san + '.', 'system');
+  }
+
+  function receiveState(packet) {
+    if (typeof packet.fen !== 'string' || packet.fen.length > 120) return;
+    const replacement = new Chess();
+    if (!replacement.load(packet.fen)) return;
+    game = replacement;
+    lastMove = null;
+    selectedSquare = null;
+    gameOver = game.game_over();
+    if (board) board.position(game.fen());
+    updateHighlights();
+    updateGameUi();
+    addChatMessage('Remote Chess', 'The board was resynchronised.', 'system');
+  }
+
+  function isPlayersTurn() {
+    return !!connection && connection.open && !gameOver && game.turn() === sideCode(myColour);
+  }
+
+  function onDragStart(source, piece) {
+    if (!isPlayersTurn()) return false;
+    const pieceColour = piece.charAt(0);
+    if (pieceColour !== sideCode(myColour)) return false;
+    selectedSquare = source;
+    return true;
+  }
+
+  function onDrop(source, target) {
+    suppressBoardClickUntil = Date.now() + 250;
+    const move = playMove(source, target, true);
+    if (!move) return 'snapback';
+    return undefined;
+  }
+
+  function onSnapEnd() {
+    if (board) board.position(game.fen());
+    updateHighlights();
+  }
+
+  function handleBoardClick(event) {
+    if (Date.now() < suppressBoardClickUntil || !isPlayersTurn()) return;
+    const squareElement = event.target.closest('.square-55d63');
+    if (!squareElement) return;
+    const squareClass = Array.from(squareElement.classList).find(function (name) {
+      return /^square-[a-h][1-8]$/.test(name);
+    });
+    if (!squareClass) return;
+
+    const square = squareClass.slice(7);
+    const piece = game.get(square);
+
+    if (!selectedSquare) {
+      if (piece && piece.color === sideCode(myColour)) selectSquare(square);
+      return;
+    }
+
+    if (square === selectedSquare) {
+      clearSelection();
+      return;
+    }
+
+    if (piece && piece.color === sideCode(myColour)) {
+      selectSquare(square);
+      return;
+    }
+
+    const move = playMove(selectedSquare, square, false);
+    if (move) {
+      clearSelection();
+      if (board) board.position(game.fen());
+      updateHighlights();
+    } else if (!piece) {
+      clearSelection();
+    }
+  }
+
+  function selectSquare(square) {
+    selectedSquare = square;
+    updateHighlights();
+  }
+
+  function clearSelection() {
+    selectedSquare = null;
+    updateHighlights();
+  }
+
+  function playMove(from, to, fromDrag) {
+    if (!isPlayersTurn()) return null;
+    const move = game.move({ from: from, to: to, promotion: promotionChoice });
+    if (!move) return null;
+
+    lastMove = { from: move.from, to: move.to };
+    selectedSquare = null;
+    el.promotionPanel.hidden = true;
+    sendPacket({
+      type: 'move',
+      from: move.from,
+      to: move.to,
+      promotion: move.promotion || promotionChoice,
+      ply: game.history().length
+    });
+    if (!fromDrag && board) board.position(game.fen());
+    updateHighlights();
+    updateGameUi();
+    addChatMessage('Remote Chess', 'You played ' + move.san + '.', 'system');
+    return move;
+  }
+
+  function updateHighlights() {
+    const squares = el.myBoard.querySelectorAll('.square-55d63');
+    squares.forEach(function (square) {
+      square.classList.remove('selected-square', 'last-move', 'in-check');
+    });
+
+    if (lastMove) {
+      const fromSquare = el.myBoard.querySelector('.square-' + lastMove.from);
+      const toSquare = el.myBoard.querySelector('.square-' + lastMove.to);
+      if (fromSquare) fromSquare.classList.add('last-move');
+      if (toSquare) toSquare.classList.add('last-move');
+    }
+    if (selectedSquare) {
+      const selected = el.myBoard.querySelector('.square-' + selectedSquare);
+      if (selected) selected.classList.add('selected-square');
+    }
+
+    if (!gameOver && game.in_check()) {
+      const rows = game.board();
+      for (let row = 0; row < rows.length; row += 1) {
+        for (let col = 0; col < rows[row].length; col += 1) {
+          const piece = rows[row][col];
+          if (piece && piece.type === 'k' && piece.color === game.turn()) {
+            const squareName = 'abcdefgh'.charAt(col) + String(8 - row);
+            const kingSquare = el.myBoard.querySelector('.square-' + squareName);
+            if (kingSquare) kingSquare.classList.add('in-check');
+          }
+        }
+      }
+    }
+  }
+
+  function updateGameUi() {
+    if (gameOver) {
+      updateControlAvailability();
+      return;
+    }
+
+    const moveNumber = Math.floor(game.history().length / 2) + 1;
+    el.moveCount.textContent = 'Move ' + moveNumber;
+    const myTurn = isPlayersTurn();
+    el.turnStatus.textContent = myTurn ? 'Your move' : 'Friend’s move';
+    el.turnCard.classList.toggle('your-turn', myTurn);
+    el.boardHint.textContent = myTurn ? 'Your turn — make a thoughtful move.' : 'Your friend is thinking…';
+    updateControlAvailability();
+
+    if (game.game_over()) {
+      if (game.in_checkmate()) {
+        const winner = game.turn() === 'w' ? 'black' : 'white';
+        finishGame(winner, winner === myColour ? 'Checkmate! Lovely play — you win!' : 'Checkmate. Your friend takes this one!');
+      } else {
+        let reason = 'A draw. Nicely played by both of you.';
+        if (game.in_stalemate()) reason = 'Stalemate. Neither side can make a legal move.';
+        else if (game.insufficient_material()) reason = 'Not enough pieces left to force checkmate.';
+        else if (game.in_threefold_repetition()) reason = 'The same position appeared three times.';
+        else if (game.in_draw()) reason = 'The game is drawn. Good game!';
+        finishGame('draw', reason);
+      }
+    }
+  }
+
+  function updateControlAvailability() {
+    const connected = !!connection && connection.open;
+    el.drawButton.disabled = !connected || gameOver || drawOfferSent;
+    el.resignButton.disabled = !connected || gameOver;
+    el.chatInput.disabled = !connected;
+    const sendButton = el.chatForm.querySelector('button');
+    if (sendButton) sendButton.disabled = !connected;
+  }
+
+  function finishGame(winner, message) {
+    if (gameOver) return;
+    gameOver = true;
+    selectedSquare = null;
+    el.drawPrompt.hidden = true;
+    el.rematchPrompt.hidden = true;
+    el.gameOverCard.hidden = false;
+    el.gameOverTitle.textContent = winner === 'draw' ? 'A friendly draw!' : (winner === myColour ? 'You did it!' : 'Good game!');
+    el.gameOverMessage.textContent = message;
+    el.turnStatus.textContent = 'Game over';
+    el.turnCard.classList.remove('your-turn');
+    el.boardHint.textContent = 'That was a good game. Fancy another?';
+    el.rematchButton.disabled = false;
+    el.rematchStatus.textContent = '';
+    updateControlAvailability();
+    updateHighlights();
+    addChatMessage('Remote Chess', message, 'system');
+  }
+
+  function offerDraw() {
+    if (gameOver || drawOfferSent) return;
+    if (sendPacket({ type: 'draw-offer' })) {
+      drawOfferSent = true;
+      el.drawButton.disabled = true;
+      addChatMessage('Remote Chess', 'You offered a draw.', 'system');
+      showToast('Draw offer sent.');
+    }
+  }
+
+  function acceptDraw() {
+    if (!incomingDrawOffer || gameOver) return;
+    incomingDrawOffer = false;
+    sendPacket({ type: 'draw-accept' });
+    finishGame('draw', 'Draw agreed. Good game!');
+  }
+
+  function declineDraw() {
+    if (!incomingDrawOffer) return;
+    incomingDrawOffer = false;
+    el.drawPrompt.hidden = true;
+    sendPacket({ type: 'draw-decline' });
+    addChatMessage('Remote Chess', 'You declined the draw offer.', 'system');
+  }
+
+  function resign() {
+    if (gameOver || !connection || !connection.open) return;
+    if (!window.confirm('Resign this game? Your friend will win.')) return;
+    sendPacket({ type: 'resign' });
+    finishGame(otherColour(myColour), 'You resigned. Your friend wins this one.');
+  }
+
+  function makeRequestId() {
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
+    return 'rematch-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+  }
+
+  function requestRematch() {
+    if (!gameOver || pendingRematchId) return;
+    const requestId = makeRequestId();
+    pendingRematchId = requestId;
+    if (sendPacket({ type: 'rematch-request', requestId: requestId })) {
+      el.rematchButton.disabled = true;
+      el.rematchStatus.textContent = 'Waiting for your friend…';
+      addChatMessage('Remote Chess', 'You asked for a rematch.', 'system');
+    } else {
+      pendingRematchId = null;
+      el.rematchButton.disabled = false;
+    }
+  }
+
+  function acceptRematch() {
+    if (!incomingRematchId || !gameOver) return;
+    const requestId = incomingRematchId;
+    incomingRematchId = null;
+    el.rematchPrompt.hidden = true;
+    sendPacket({ type: 'rematch-accept', requestId: requestId });
+    startRematch(requestId);
+  }
+
+  function declineRematch() {
+    if (!incomingRematchId) return;
+    const requestId = incomingRematchId;
+    incomingRematchId = null;
+    el.rematchPrompt.hidden = true;
+    sendPacket({ type: 'rematch-decline', requestId: requestId });
+    addChatMessage('Remote Chess', 'You declined the rematch.', 'system');
+  }
+
+  function startRematch(requestId) {
+    if (!gameOver || requestId === lastRematchId) return;
+    lastRematchId = requestId;
+    pendingRematchId = null;
+    incomingRematchId = null;
+    myColour = otherColour(myColour);
+    game = new Chess();
+    gameOver = false;
+    lastMove = null;
+    selectedSquare = null;
+    drawOfferSent = false;
+    incomingDrawOffer = false;
+    promotionChoice = 'q';
+    el.gameOverCard.hidden = true;
+    el.drawPrompt.hidden = true;
+    el.rematchPrompt.hidden = true;
+    el.promotionPanel.hidden = true;
+    el.rematchButton.disabled = false;
+    el.rematchStatus.textContent = '';
+    el.opponentColour.textContent = otherColour(myColour).charAt(0).toUpperCase() + otherColour(myColour).slice(1);
+    el.yourColour.textContent = myColour.charAt(0).toUpperCase() + myColour.slice(1);
+    if (board) {
+      board.orientation(myColour);
+      board.position(game.fen());
+    }
+    el.turnStatus.textContent = 'Your move';
+    addChatMessage('Remote Chess', 'New game! Colours have switched. Good luck!', 'system');
+    updateGameUi();
+    updateHighlights();
+  }
+
+  function sendChatMessage(message) {
+    const trimmed = safeText(message.trim(), 500);
+    if (!trimmed || !connection || !connection.open) return;
+    if (sendPacket({ type: 'chat', message: trimmed })) {
+      addChatMessage('You', trimmed, 'mine');
+    }
+  }
+
+  el.connectForm.addEventListener('submit', function (event) {
+    event.preventDefault();
+    connectToOpponent(el.toConnectID.value);
   });
- 
-function startConnect(){
-  let IDinbox = document.getElementById("toConnectID").value;
-  Conn = peer.connect(IDinbox);
-  him=IDinbox;
-    gameRoomLaunch();  
-    //connection to other side
-    handleRec();
-   
-}
- //connection from other side
- peer.on('connection', function(conn) { 
-       him=conn.peer;
-       Conn = conn;
-       myCol='black';
-       gameRoomLaunch();  
-       handleRec();
 
+  el.toConnectID.addEventListener('input', function () {
+    el.connectError.classList.remove('visible');
+    el.toConnectID.removeAttribute('aria-invalid');
   });
-// reconnect
- peer.on('disconnected',() => {
-  peer.reconnect();
- });
-function rematch(){
-  //alternate colors after each game
-  game = new Chess();
-  if(myCol == 'white')  myCol =  'black';
-  else myCol = 'white';
-  gameRoomLaunch();
-  Conn.send('p');
 
-}
-function gameRoomLaunch(){
-  var promotionOptionsHtml = " <div id='pawnPromotionOptions'> Pawn Promtion Choice : <button id='queenButton'  onClick='changePromotionChoiceToQueen()'> ♕ </button> <button id='rookButton' onClick='changePromotionChoiceToRook()'> ♖ </button> <button id='bishopButton'  onClick='changePromotionChoiceToBishop()'> ♗ </button> <button id='knightButton'  onClick='changePromotionChoiceToKnight()'> ♘ </button></div>";
-  var cont=document.getElementById("pagee");
-  cont.innerHTML="  <p style = 'color: skyblue'>HELLO,  welcome to game room "+promotionOptionsHtml+" </p><p style='color:orange ' id='yourID'>yourID :   </p><p style='color:orange' id='oppID' > opponentID: </p><div id='myBoard' onClick='squareClicked()'></div>";
-  var yourID=document.getElementById("yourID");
-  yourID.append(me);
-  var oppID=document.getElementById("oppID");
-  oppID.append(him);
-  var resignButtonHtml = "<button id='resignButton' onclick='resign()'> Resign🏳️ </button>";
-  var drawButtonHtml   = "<button id='drawButton' onclick='drawOffer()'> Draw🤝 </button>";
-  var acceptDrawButtonHtml = "<button id='acceptDrawButton' onclick='acceptDraw()'> Accept Draw </button>";
-  cont.innerHTML += resignButtonHtml + drawButtonHtml + acceptDrawButtonHtml +"<div id='msgContainerDiv'><p style = 'color: yellow; font-size: 200% '> Chat here  </p> <input type='text' id='msg'>  <button id='sendButton'onclick='sendMsg()'> send </button> <div id='msgBoxContainer'><p id='msgBox'> </p> </div> </div>";
-  launchBoard();
-  document.getElementById("msg").addEventListener("keypress", function(event) {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      document.getElementById("sendButton").click();
+  el.copyIDButton.addEventListener('click', async function () {
+    try {
+      await navigator.clipboard.writeText(playerId);
+      showToast('Your code was copied!');
+    } catch (error) {
+      const temporary = document.createElement('textarea');
+      temporary.value = playerId;
+      temporary.style.position = 'fixed';
+      temporary.style.opacity = '0';
+      document.body.appendChild(temporary);
+      temporary.select();
+      const copied = document.execCommand('copy');
+      temporary.remove();
+      showToast(copied ? 'Your code was copied!' : 'Copy failed — please select the code.');
     }
   });
-}
-function drawOffer(){
-  addMsg("You: draw Offered");
-  Conn.send('d');
-}
-function destroyDrawBox(){
-  document.getElementById("acceptDrawButton").style.visibility = "hidden";
-}
-function ActivateDrawBox(){
-  document.getElementById("acceptDrawButton").style.visibility = "visible"; 
-}
-function acceptDraw(){
-   addMsg("You : draw Accepted")
-   Game_end('d');
-   Conn.send('a');
-}
-function resign(){
-  //alert();
-  let winner = (myCol == 'white') ? 'b' : 'white';
-  Conn.send('r');
-  Game_end(winner);
-}
-var Board;
-function launchBoard(){
- 
-  var config={
-    draggable: true,
-    position: 'start',
-    onDragStart: onDragStart,
-    onDrop: onDrop,
-    onMouseoverSquare: onMouseoverSquare,
-    onSnapEnd : onSnapEnd,
-    showNotation : false,
-    orientation : myCol
-  }
-  Board = Chessboard('myBoard',config);
-  
-}
-//drag to move 
-function onDragStart (source, piece, position, orientation) {
-  // do not pick up pieces if the game is over
-  if (game.game_over()) return false;
-  // only pick up pieces for the side to move and respective color
-  if(Board.orientation() == 'white' && (piece.search(/^b/) !== -1 || game.turn() === 'b'))
-         return false;
-  if(Board.orientation() == 'black' && (piece.search(/^w/) !== -1 || game.turn() === 'w'))
-         return false;
-  lastSquareClicked=source;      
-}
 
-function onDrop (source, target) {
-  makeMove(source,target);
-}
-var promotionChoice='q';
-function changePromotionChoiceToQueen(){
-  document.getElementById("queenButton").style.backgroundColor = "white";
-  document.getElementById("rookButton").style.backgroundColor = "black";
-  document.getElementById("bishopButton").style.backgroundColor = "black";
-  document.getElementById("knightButton").style.backgroundColor = "black";
-  promotionChoice = 'q';
-}
-function changePromotionChoiceToRook(){
-  document.getElementById("rookButton").style.backgroundColor = "white";
-  document.getElementById("queenButton").style.backgroundColor = "black";
-  document.getElementById("bishopButton").style.backgroundColor = "black";
-  document.getElementById("knightButton").style.backgroundColor = "black";
- promotionChoice = 'r';
-}
-function changePromotionChoiceToBishop(){
-  document.getElementById("bishopButton").style.backgroundColor = "white";
-  document.getElementById("rookButton").style.backgroundColor = "black";
-  document.getElementById("queenButton").style.backgroundColor = "black";
-  document.getElementById("knightButton").style.backgroundColor = "black";
-  promotionChoice = 'b';
-}
-function changePromotionChoiceToKnight(){
-  document.getElementById("knightButton").style.backgroundColor = "white";
-  document.getElementById("rookButton").style.backgroundColor = "black";
-  document.getElementById("bishopButton").style.backgroundColor = "black";
-  document.getElementById("queenButton").style.backgroundColor = "black";
-  promotionChoice = 'n';
-}
+  el.drawButton.addEventListener('click', offerDraw);
+  el.resignButton.addEventListener('click', resign);
+  el.acceptDrawButton.addEventListener('click', acceptDraw);
+  el.declineDrawButton.addEventListener('click', declineDraw);
+  el.acceptRematchButton.addEventListener('click', acceptRematch);
+  el.declineRematchButton.addEventListener('click', declineRematch);
+  el.rematchButton.addEventListener('click', requestRematch);
 
-function getPromotion(){
-  return promotionChoice;
-}
-function makeMove(source,target){
- // see if the move is legal
- var move = game.move({
-  from: source,
-  to: target,
-  promotion: getPromotion() 
-})
-// illegal move
-if (move === null) {
-  if(source !== target)
-  lastSquareClicked="";
-  return 'snapback';
-}
-// send move if legal
-destroyDrawBox();
-let moveS=source+target;
-Conn.send('m'+ moveS + getPromotion());
-playMoveSound();
-removecolorSquares();
-colorSquare(source);
-colorSquare(target);
-if(game.in_check()) {
-  let targetColor='b';
-  if(Board.orientation() == 'black')
-  targetColor='w';
-   colorKing(targetColor);
- }
-}
- //update board , because in moves like castling chessboardjs needs support from chess js for proper update
- 
-function onSnapEnd(){
-  //first updating the position then check game over , order matters otherwise gameovercheck might set a game over board and then board.position again set it .. causing irregular display
- Board.position(game.fen());
- GameOverCheck();
-}
-// end of drag to move 
+  el.chatForm.addEventListener('submit', function (event) {
+    event.preventDefault();
+    sendChatMessage(el.chatInput.value);
+    el.chatInput.value = '';
+    el.chatInput.focus();
+  });
 
-//click to move
-
-function onMouseoverSquare (square, piece) {
-  lastSquareHovered=square;
-}
-function squareClicked(){
- var pc = game.get(lastSquareClicked);
- 
- if(pc.color != Board.orientation().charAt(0) ) return ;
- let snapped = makeMove(lastSquareClicked,lastSquareHovered);
- lastSquareClicked=lastSquareHovered;
- //update board
- if(snapped !== 'snapback'){
-  //first update the position then check game over , order matters otherwise gameovercheck might set a game over board and then board.position again set it .. causing irregular display
-  Board.position(game.fen());
-  lastSquareClicked = "";
-  GameOverCheck(); 
-}
-}
-//end of click to move
-function GameOverCheck(){
-  if(game.game_over()){   
-    let winner;
-     if(game.in_checkmate() == true){
-        if(game.turn() == 'b')
-         {
-              winner='white';
-         }
-         else {
-          winner='b';
-         }
-     }
-     else{
-      winner='d';
-     }
-     Game_end(winner);
-   }
-}
-
-function sendMsg(){
-  var msg=document.getElementById("msg");
-  if(msg.value != ""){
-  Conn.send('c'+msg.value);
-  addMsg("You: " + msg.value);
-  msg.value="";
-}
-}
-//this function is required because Conn obj is defined only after the connection gets established.
-//also it reduces lines of code, we are avoiding writing it above twice !. moreover Conn data can only be recieved after connecting
-// so it's just better to make this peice of code come into picture when it is required.  
-function handleRec(){
- Conn.on('open',function(){
-   Conn.on('data', function(data) {
-    // alert(data);
-    if(data.charAt(0) =='c'){
-    data = data.slice(1); 
-    addMsg("Opponent : " + data); 
-    playChatMsgSound();
-   }
-   else if(data.charAt(0) == 'p'){
-    //alternate colors after each game
-    game = new Chess();
-    if(myCol == 'white')  myCol =  'black';
-    else myCol = 'white';
-    gameRoomLaunch();
-   }
-   else if(data.charAt(0) == 'a'){
-    addMsg("Opponent : draw Accepted")
-    Game_end('d');
-   }
-   else if(data.charAt(0) == 'd'){
-     addMsg("Opponent: draw Offer"); 
-     playChatMsgSound();
-     ActivateDrawBox();
-   }
-   else if(data.charAt(0) == 'r'){
-    let winner = myCol;
-    Game_end(winner,true);
-   }
-   else {
-     playMoveSound();
-     data = data.slice(1);
-     var promotedTo = ''+ data.charAt(4);
-    game.move({
-      from: data.charAt(0)+data.charAt(1),
-      to: data.charAt(2)+data.charAt(3),
-      promotion: promotedTo
-    })
-       Board.position(game.fen());
-       removecolorSquares();
-       colorSquare(data.charAt(0)+data.charAt(1));
-       colorSquare(data.charAt(2)+data.charAt(3));
-       if(game.in_check()) {
-        let targetColor='w';
-        if(Board.orientation() == 'black')
-        targetColor='b';
-         colorKing(targetColor);
-       }
-       GameOverCheck();
-   }
-   });
- }); 
-
-}
-
-function addMsg(msg){
-  var cont=document.getElementById("msgBox");
-  cont.innerHTML=msg+"<br><br>"+cont.innerHTML;
-}
-function Game_end(winner,byResign=false){
-  playGameOverSound();
-  var cont=document.getElementById("pagee");
-  var msgContainerDiv = document.getElementById("msgContainerDiv").innerHTML;
-  cont.innerHTML="";
-  cont.innerHTML += "<div id='myBoard'></div>";
-  var config={
-    draggable: true,
-    position: Board.position(),
-    onDragStart: onDragStart,
-    onDrop: onDrop,
-    onSnapEnd : onSnapEnd,
-    showNotation : false,
-    orientation : Board.orientation()
-  }
-  Board = Chessboard('myBoard',config);
-   if(winner == Board.orientation())
-    cont.innerHTML += "<p class='gameoverpara'> GAMEOVER, YOU WON </p>";
-   else if(winner == 'd')
-    cont.innerHTML += "<p class='gameoverpara'> GAMEOVER, IT'S A DRAW </p>";
-   else
-    cont.innerHTML += "<p class='gameoverpara'> GAMEOVER, YOU LOSE </p>";
-   
-    if(byResign == true) 
-     cont.innerHTML += "<p class='gameoverpara' >Opponent resigned </p>";
-     var rematchButtonHtml = "<button id='rematchButton' onClick = 'rematch()'> Rematch </button>"
-     cont.innerHTML += rematchButtonHtml;
-     cont.innerHTML += msgContainerDiv;
-
-    document.getElementById("msg").addEventListener("keypress", function(event) {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        document.getElementById("sendButton").click();
-      }
+  el.promotionPanel.querySelectorAll('[data-promotion]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      promotionChoice = button.dataset.promotion;
+      el.promotionPanel.querySelectorAll('[data-promotion]').forEach(function (item) {
+        item.setAttribute('aria-pressed', item === button ? 'true' : 'false');
+      });
     });
-}
-function playMoveSound() {
-  var audio = new Audio('https://images.chesscomfiles.com/chess-themes/sounds/_MP3_/default/move-self.mp3');
-  audio.play();
-}
-function playGameOverSound(){
-  var audio = new Audio('https://images.chesscomfiles.com/chess-themes/sounds/_MP3_/default/game-end.mp3');
-  audio.play();
-}
-function playChatMsgSound(){
-  var audio = new Audio('https://images.chesscomfiles.com/chess-themes/sounds/_MP3_/default/notify.mp3');
-  audio.play();
-}
+  });
 
-var whiteSquarecolor = '#8d8ce6'
-var blackSquarecolor = '#8d8ce6'
-var checkSquarecolor = '#b30727'
-function removecolorSquares () {
-  $('#myBoard .square-55d63').css('background', '')
-}
-
-function colorSquare (square,checkSquare=false) {
-  var $square = $('#myBoard .square-' + square)
-
-  var background = whiteSquarecolor
-  if ($square.hasClass('black-3c85d')) {
-    background = blackSquarecolor
+  if (typeof Peer !== 'function') {
+    setConnectionStatus('PeerJS could not load. Check your internet connection and reload.', 'error');
+    return;
   }
-  //color king square red
-  if(checkSquare == true){
-    background = checkSquarecolor; 
-  }
-  $square.css('background', background)
-}
-// called when king is in check 
-function colorKing(targetColor){
-  var toSearch = 'k'.charCodeAt(0);
-  if(targetColor == 'w')
-      toSearch = 'K'.charCodeAt(0);
-  var fen = game.fen();  
-  var kingSquare = findKingSquare(fen,toSearch)
-  colorSquare(kingSquare,true);
-}
-// calculates king's square
-function findKingSquare(fen,toSearch){
-  var num = 0;
-for (let i = 0; i < fen.length; i++) {
-var ch = fen.charCodeAt(i);
-if(ch == toSearch) break;	
-    if(ch == '/'.charCodeAt(0)) continue;
-if(ch >= '1'.charCodeAt(0) && ch <= '8'.charCodeAt(0)) 
-  num += (ch - '0'.charCodeAt(0));
-else
- num += 1;
-}
-var file = String.fromCharCode('a'.charCodeAt(0) + num % 8 );
-var rank = 8 - Math.floor(num / 8);
- return (file+rank); 
-}
 
-// messages format
-/* 
-m = move , c = chat , r = resign , d = draw offer , a = accept draw , p = rematch
-*/
+  setConnectionStatus('Opening your private room…');
+  peer = new Peer(playerId);
+
+  peer.on('open', function (id) {
+    el.playerID.textContent = id;
+    setConnectionStatus('Your room is ready. Share your code with a friend.');
+  });
+
+  peer.on('connection', function (conn) {
+    if (connection && connection.open) {
+      conn.close();
+      return;
+    }
+    attachConnection(conn, 'black');
+  });
+
+  peer.on('disconnected', function () {
+    setConnectionStatus('Reconnecting to the connection service…');
+    try {
+      peer.reconnect();
+    } catch (error) {
+      console.error('Peer reconnect failed:', error);
+      setConnectionStatus('Could not reconnect. Reload this page to try again.', 'error');
+    }
+  });
+
+  peer.on('error', function (error) {
+    console.error('PeerJS error:', error);
+    el.connectButton.disabled = false;
+
+    const messages = {
+      'peer-unavailable': 'That player code is not online. Check the code and try again.',
+      'unavailable-id': 'That player code is already in use. Choose a different code.',
+      'invalid-id': 'That player code is not valid. Return and choose another one.',
+      'network': 'A network issue stopped the connection. Check your internet and try again.',
+      'browser-incompatible': 'This browser does not support the connection features needed for online play.'
+    };
+    const message = messages[error.type] || 'Something went wrong while connecting. Please try again.';
+    setConnectionStatus(message, 'error');
+    showToast(message, 'error');
+  });
+
+  window.addEventListener('resize', function () {
+    if (board) board.resize();
+  });
+}());

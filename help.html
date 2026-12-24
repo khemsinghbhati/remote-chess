@@ -1,21 +1,58 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Document</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f5ed">
+  <title>Remote Chess — A little help</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .help-wrap { width: min(100% - 36px, 760px); margin: 0 auto; padding: 28px 0 50px; }
+    .help-card { margin-top: 34px; padding: clamp(22px, 5vw, 38px); }
+    .help-card h1 { margin: 0 0 12px; font: 600 clamp(2.2rem, 5vw, 3.1rem)/1.08 "Fredoka", sans-serif; letter-spacing: -.04em; }
+    .help-card > p { color: var(--muted); line-height: 1.7; }
+    .help-item { display: flex; gap: 14px; margin-top: 20px; padding: 17px; border-radius: 15px; background: #f7f5ed; }
+    .help-number { display: grid; place-items: center; flex: 0 0 34px; height: 34px; border-radius: 12px; background: var(--sage); color: var(--green); font-weight: 700; }
+    .help-item h2 { margin: 1px 0 5px; font: 600 1.05rem "Fredoka", sans-serif; }
+    .help-item p { margin: 0; color: #85877e; font-size: .84rem; line-height: 1.6; }
+    .help-note { margin-top: 22px; padding: 16px; border-radius: 14px; background: #fff2e5; color: #86735e; font-size: .82rem; line-height: 1.65; }
+    .help-back { margin-top: 22px; }
+  </style>
 </head>
-<body style="background-color: black;color: white">
-    <p style="color:yellow;font-size: xx-large;"> 1. If you are facing issues sending move/messages or connecting, that maybe be due to firewall </p>
-    <p> Do following steps:</p>
-    <p>
-        <li>if there is option to switch networks , you can try that. It will usually fix the issue</li>
-        <li>if switching networks is not an option , then go to windows firewall settings , and restore firewalls to default, next time when you connect through browser, windows firewall will ask for permission to allow connections, after you allow it'll resolve the issue</li>
-        <img src="img/Screenshot (1125).png">
-        <li>if still it is not working switch the browser on your PC</li>
-        <p style="color:red">
-        LAST OPTION : TURN OFF PUBLIC FIREWALL (only choose this option if you know that the public network that you are connected to is secure and remeber to turn it back on once you have switched the network)
-        </p>
-    </p>
+<body class="app-page">
+  <main class="help-wrap">
+    <header class="app-header">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">♞</span><span>remote<span class="brand-soft">chess</span></span></a>
+      <a class="text-link" href="connect.html">Back to your room <span aria-hidden="true">↗</span></a>
+    </header>
+    <section class="card help-card">
+      <div class="eyebrow"><span class="eyebrow-dot"></span> A LITTLE HELP</div>
+      <h1>Let's get you <span class="heading-highlight">back in the game.</span></h1>
+      <p>Remote Chess connects two browsers directly using PeerJS and WebRTC. Some networks or browser settings can make that connection tricky.</p>
+
+      <div class="help-item">
+        <span class="help-number">1</span>
+        <div><h2>Double-check the player code</h2><p>Player codes are case-sensitive. Ask your friend to copy their code from the room rather than typing it from memory.</p></div>
+      </div>
+      <div class="help-item">
+        <span class="help-number">2</span>
+        <div><h2>Make sure both players are online</h2><p>Both people should keep the Remote Chess page open while connecting. If either person reloads or closes the tab, reconnect using the same code.</p></div>
+      </div>
+      <div class="help-item">
+        <span class="help-number">3</span>
+        <div><h2>Try another network or browser</h2><p>Some school, office, hotel, or public networks restrict WebRTC traffic. A trusted home network or another up-to-date browser may work better.</p></div>
+      </div>
+      <div class="help-item">
+        <span class="help-number">4</span>
+        <div><h2>Check browser permissions and updates</h2><p>Update your browser and make sure it is allowed to access the internet. Your browser may show a network or security warning that explains the issue.</p></div>
+      </div>
+
+      <div class="help-note"><strong>A small safety reminder:</strong> You should not need to turn off your firewall or other security protections to play. Avoid disabling them, especially on public Wi-Fi.</div>
+      <a class="button button-primary help-back" href="index.html">Back to the home page <span aria-hidden="true">→</span></a>
+    </section>
+  </main>
 </body>
 </html>

@@ -1,38 +1,119 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>remote chess</title>
-    <link rel="stylesheet" href="style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f5ed">
+  <meta name="description" content="A cozy little place to play chess with a friend.">
+  <title>Remote Chess — A little game, a little joy</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
 </head>
-<body id="pagee">
-    <p style="color: rgb(231, 234, 229); font-size: larger; "> Welcome to the two player online chess , <a style="color:yellow" href="help.html">facing problem?</a>
-    </p>
-    <script> 
-    function makeID(){
-        let idInBox = document.getElementById("myID").value;
-        if(idInBox.length == 0 ) return ;
-        localStorage.setItem("myID", idInBox);
-        window.location.href = "connect.html";
-    }
-    </script>
-    <p style="color:white">
-        Enter Your PlayerID : 
-        <input type="text" id="myID">
-        <button style = "background-color: skyblue;" id="LoginButton" onclick="makeID()">
-            Go Online
-        </button>
-        <script>
-            document.getElementById("myID").addEventListener("keypress", function(event) {
-            if (event.key === "Enter") {
-            event.preventDefault();
-            document.getElementById("LoginButton").click();
-            }
-            });
-        </script>
-    </p>
+<body class="landing-page">
+  <div class="page-decoration decoration-one" aria-hidden="true"></div>
+  <div class="page-decoration decoration-two" aria-hidden="true"></div>
 
+  <main class="landing-wrap">
+    <header class="site-header">
+      <a class="brand" href="index.html" aria-label="Remote Chess home">
+        <span class="brand-mark" aria-hidden="true">♞</span>
+        <span>remote<span class="brand-soft">chess</span></span>
+      </a>
+      <a class="text-link" href="help.html">Need a little help? <span aria-hidden="true">↗</span></a>
+    </header>
 
+    <section class="hero">
+      <div class="hero-copy">
+        <div class="eyebrow"><span class="eyebrow-dot"></span> YOUR LITTLE CHESS CORNER</div>
+        <h1>Chess is better<br>with a <span class="heading-highlight">friend.</span></h1>
+        <p class="hero-description">A cozy place for a thoughtful game, a friendly rematch, and a little bit of friendly rivalry.</p>
+
+        <form id="playerForm" class="join-card" novalidate>
+          <label for="myID">Choose your player code</label>
+          <div class="input-row">
+            <span class="input-icon" aria-hidden="true">♟</span>
+            <input
+              type="text"
+              id="myID"
+              name="playerID"
+              placeholder="e.g. sunny-knight24"
+              maxlength="24"
+              minlength="3"
+              pattern="[A-Za-z0-9_-]{3,24}"
+              autocomplete="nickname"
+              autocapitalize="none"
+              spellcheck="false"
+              required
+            >
+            <button class="button button-primary" type="submit">Let's play <span aria-hidden="true">→</span></button>
+          </div>
+          <p id="idError" class="field-help" role="alert">Use 3–24 letters, numbers, hyphens or underscores.</p>
+          <p class="privacy-note"><span aria-hidden="true">✦</span> Your code is how your friend finds you. No account needed.</p>
+        </form>
+
+        <div class="hero-footnote">
+          <span class="mini-avatars" aria-hidden="true"><i>♙</i><i>♘</i><i>♗</i></span>
+          <span>Two players. One board. Lots of possibilities.</span>
+        </div>
+      </div>
+
+      <div class="hero-art" aria-label="Illustration of a small pastel chessboard">
+        <div class="art-sparkle sparkle-a" aria-hidden="true">✦</div>
+        <div class="art-sparkle sparkle-b" aria-hidden="true">✧</div>
+        <div class="art-cloud cloud-a" aria-hidden="true"></div>
+        <div class="art-cloud cloud-b" aria-hidden="true"></div>
+        <div class="floating-note note-top"><span>♡</span> good luck!</div>
+        <div class="mini-board" aria-hidden="true">
+          <span>♜</span><span></span><span>♝</span><span></span>
+          <span></span><span>♟</span><span></span><span>♟</span>
+          <span>♙</span><span></span><span>♙</span><span></span>
+          <span></span><span>♘</span><span></span><span>♖</span>
+        </div>
+        <div class="floating-note note-bottom"><span>☘</span> take your time</div>
+        <div class="art-caption">A little strategy<br>goes a long way.</div>
+      </div>
+    </section>
+
+    <footer class="landing-footer">
+      <span>Made for friends who love a good game.</span>
+      <span class="footer-heart" aria-hidden="true">♥</span>
+      <span>Play fair. Have fun.</span>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      const form = document.getElementById('playerForm');
+      const input = document.getElementById('myID');
+      const error = document.getElementById('idError');
+      const savedId = localStorage.getItem('myID');
+
+      if (savedId) input.value = savedId;
+
+      form.addEventListener('submit', function (event) {
+        event.preventDefault();
+        const playerId = input.value.trim();
+
+        if (!/^[A-Za-z0-9_-]{3,24}$/.test(playerId)) {
+          error.classList.add('visible');
+          input.setAttribute('aria-invalid', 'true');
+          input.focus();
+          return;
+        }
+
+        error.classList.remove('visible');
+        input.removeAttribute('aria-invalid');
+        localStorage.setItem('myID', playerId);
+        window.location.href = 'connect.html';
+      });
+
+      input.addEventListener('input', function () {
+        error.classList.remove('visible');
+        input.removeAttribute('aria-invalid');
+      });
+    }());
+  </script>
 </body>
 </html>
