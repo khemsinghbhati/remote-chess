@@ -6,9 +6,22 @@
   'use strict';
 
   let playerId = (localStorage.getItem('myID') || '').trim();
-  if (!/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/.test(playerId) || playerId.length > 64) {
+  const validPlayerCode = /^[A-Za-z0-9]{1,12}$/.test(playerId);
+  const legacyPlayerCode = /^[A-Za-z0-9]{13,64}$/.test(playerId);
+  if (!validPlayerCode && !legacyPlayerCode) {
     try { localStorage.removeItem('myID'); } catch (error) {}
     playerId = '';
+  } else if (legacyPlayerCode) {
+    let hasActiveLegacyGame = false;
+    try {
+      const legacySession = JSON.parse(localStorage.getItem('remoteChessGame:' + playerId) || 'null');
+      hasActiveLegacyGame = !!(legacySession && legacySession.gameOver !== true &&
+        typeof legacySession.opponentId === 'string' && legacySession.opponentId);
+    } catch (error) {}
+    if (!hasActiveLegacyGame) {
+      try { localStorage.removeItem('myID'); } catch (error) {}
+      playerId = '';
+    }
   }
 
   const el = {
@@ -103,6 +116,8 @@
   let moveRetryTimer = null;
   let sessionPersistenceTimer = null;
   let automaticReconnectTimer = null;
+  let resumeRetryTimer = null;
+  let playerIdAllocationAttempts = 0;
   let gameResult = null;
   const GAME_SESSION_VERSION = 1;
   const MOVE_RETRY_INTERVAL_MS = 1200;
@@ -599,7 +614,7 @@
         typeof snapshot.gameId !== 'string' ||
         !/^[A-Za-z0-9_-]{8,140}$/.test(snapshot.gameId) ||
         typeof snapshot.opponentId !== 'string' ||
-        !/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/.test(snapshot.opponentId) ||
+        !/^[A-Za-z0-9]{1,64}$/.test(snapshot.opponentId) ||
         snapshot.opponentId === playerId ||
         (expectedOpponentId && snapshot.opponentId !== expectedOpponentId) ||
         !['white', 'black'].includes(snapshot.myColour) ||
@@ -667,6 +682,39 @@
       window.clearInterval(moveRetryTimer);
       moveRetryTimer = null;
     }
+  }
+
+  function stopResumeRetryLoop() {
+    if (resumeRetryTimer !== null) {
+      window.clearInterval(resumeRetryTimer);
+      resumeRetryTimer = null;
+    }
+  }
+
+  function sendResumeSnapshot() {
+    if (!connection || !connection.open || !gameId || gameSyncReady) return false;
+    sendPacket({
+      type: 'resume',
+      protocol: 4,
+      gameId: gameId,
+      senderColour: myColour,
+      snapshot: createGameSnapshot()
+    });
+    return true;
+  }
+
+  function startResumeRetryLoop() {
+    stopResumeRetryLoop();
+    if (!gameId || gameSyncReady) return;
+    sendResumeSnapshot();
+    resumeRetryTimer = window.setInterval(function () {
+      if (gameSyncReady || !connection || !connection.open) {
+        stopResumeRetryLoop();
+        return;
+      }
+      sendResumeSnapshot();
+      sendPacket({ type: 'sync-request', gameId: gameId });
+    }, 1200);
   }
 
   function flushPendingMovePackets() {
@@ -865,6 +913,7 @@
       const status = applyRemoteGameSnapshot(snapshot, senderColour);
       if (status === 'conflict' || status === 'invalid') {
         gameSyncReady = false;
+        startResumeRetryLoop();
         sendPacket({ type: 'sync-request', gameId: gameId });
         return;
       }
@@ -886,6 +935,7 @@
       sendPacket({ type: 'rematch-ready', protocol: 3, requestId: lastRematchId });
     }
     gameSyncReady = true;
+    stopResumeRetryLoop();
     flushPendingMovePackets();
     startMoveRetryLoop();
     if (gameStarted && !gameOver) startSessionPersistence();
@@ -1117,7 +1167,7 @@
     const pending = nativeFallbackPending;
     const targetId = pending.targetId;
     const appRole = pending.role;
-    if (!targetId || !/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/.test(targetId)) {
+    if (!targetId || !/^[A-Za-z0-9]{1,64}$/.test(targetId)) {
       failNativeFallbackWait(targetId);
       return;
     }
@@ -1349,7 +1399,7 @@
     if (!message || typeof message.type !== 'string' || typeof message.src !== 'string') return;
     if (!message.src.endsWith(nativeSignalSuffix)) return;
     const remoteId = message.src.slice(0, -nativeSignalSuffix.length);
-    if (!/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/.test(remoteId) || remoteId === playerId) return;
+    if (!/^[A-Za-z0-9]{1,64}$/.test(remoteId) || remoteId === playerId) return;
 
     const payload = message.payload || {};
     if (payload.type !== 'data' || (payload.label && payload.label !== nativeDataChannelLabel) ||
@@ -1621,13 +1671,7 @@
         setConnectedUi();
         el.connectPanel.hidden = true;
         setConnectionStatus('Reconnected. Synchronising the saved board and clocks…', 'ready');
-        sendPacket({
-          type: 'resume',
-          protocol: 4,
-          gameId: gameId,
-          senderColour: myColour,
-          snapshot: createGameSnapshot()
-        });
+        startResumeRetryLoop();
         if (!gameStarted && !gameOver && lastRematchId) {
           sendPacket({ type: 'rematch-ready', protocol: 3, requestId: lastRematchId });
         }
@@ -1699,6 +1743,7 @@
       connection = null;
       connectionRole = null;
       gameSyncReady = false;
+      stopResumeRetryLoop();
       pendingChallenge = null;
       incomingChallenge = null;
       el.incomingChallengePrompt.hidden = true;
@@ -1744,7 +1789,7 @@
 
   function connectToOpponent(rawId) {
     const targetId = safeText(rawId.trim(), 64);
-    if (!/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/.test(targetId) || targetId.length > 64) {
+    if (!/^[A-Za-z0-9]{1,64}$/.test(targetId)) {
       el.connectError.classList.add('visible');
       el.toConnectID.setAttribute('aria-invalid', 'true');
       el.toConnectID.focus();
@@ -2096,6 +2141,7 @@
 
     currentPly += 1;
     gameSyncReady = true;
+    stopResumeRetryLoop();
     SoundFX.playMove(move, game.in_check());
     lastMove = { from: move.from, to: move.to };
     selectedSquare = null;
@@ -2134,6 +2180,7 @@
         });
       } else {
         gameSyncReady = true;
+        stopResumeRetryLoop();
         if (status === 'remote-newer' || status === 'same') {
           addChatMessage('Remote Chess', 'The board and clocks were synchronised.', 'system');
         }
@@ -3420,6 +3467,21 @@
     tryAttach();
   }
 
+  function generateShortPlayerId() {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    const values = new Uint8Array(7);
+    if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+      window.crypto.getRandomValues(values);
+    } else {
+      for (let index = 0; index < values.length; index += 1) {
+        values[index] = Math.floor(Math.random() * 256);
+      }
+    }
+    return Array.from(values, function (value) {
+      return alphabet[value % alphabet.length];
+    }).join('');
+  }
+
   async function initializePeer() {
     if (typeof Peer !== 'function') {
       setConnectionStatus('PeerJS could not load. Check your internet connection and reload.', 'error');
@@ -3429,7 +3491,8 @@
     const network = getIceConfiguration();
     setConnectionStatus('Opening your room and preparing automatic network discovery…');
     const needsAutomaticPlayerId = !playerId;
-    peer = new Peer(playerId || undefined, {
+    const requestedPlayerId = playerId || generateShortPlayerId();
+    peer = new Peer(requestedPlayerId, {
       debug: 2,
       config: network.config
     });
@@ -3445,7 +3508,7 @@
       peerStartupTimer = null;
 
       if (needsAutomaticPlayerId) {
-        if (!/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/.test(id) || id.length > 64) {
+        if (!/^[A-Za-z0-9]{1,12}$/.test(id)) {
           setConnectionStatus('The connection service returned an invalid player code. Please reload and try again.', 'error');
           try { peer.destroy(); } catch (error) {}
           return;
@@ -3522,6 +3585,20 @@
         'webrtc': 'The browser could not create a WebRTC connection. Update the browser and retry.',
         'browser-incompatible': 'This browser does not support the connection features needed for online play.'
       };
+      if (needsAutomaticPlayerId && error.type === 'unavailable-id') {
+        window.clearTimeout(peerStartupTimer);
+        peerStartupTimer = null;
+        playerIdAllocationAttempts += 1;
+        if (playerIdAllocationAttempts <= 20) {
+          setConnectionStatus('That short code is already taken. Generating another available code…');
+          try { peer.destroy(); } catch (destroyError) {}
+          window.setTimeout(initializePeer, 150 + playerIdAllocationAttempts * 50);
+          return;
+        }
+        setConnectionStatus('Could not find an available short code. Please reload to try again.', 'error');
+        return;
+      }
+
       const message = messages[error.type] || 'Something went wrong while connecting. Please try again.';
       if (connection && !connection.open &&
           ['peer-unavailable', 'network', 'socket-error', 'webrtc'].includes(error.type)) {
