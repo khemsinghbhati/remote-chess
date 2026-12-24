@@ -1160,8 +1160,8 @@
     if (!board) {
       initializeBoard();
     } else {
-      board.orientation(myColour);
-      board.position(game.fen());
+      setBoardOrientation(myColour);
+      setBoardPosition(game.fen());
       updateHighlights();
     }
     updateGameUi();
@@ -1818,7 +1818,7 @@
       readyReceived = false;
       selectedSquare = null;
       pendingPremove = null;
-      cancelActiveBoardGestures();
+      cancelActiveBoardInteractions();
       lastMove = null;
       drawOfferSent = false;
       incomingDrawOffer = false;
@@ -1846,8 +1846,8 @@
       el.rematchStatus.textContent = '';
       el.incomingChallengePrompt.hidden = true;
       if (board) {
-        board.position(game.fen());
-        board.orientation(myColour);
+        setBoardPosition(game.fen());
+        setBoardOrientation(myColour);
       }
       updateHighlights();
       updateGameUi();
@@ -2338,7 +2338,7 @@
     SoundFX.playMove(move, game.in_check());
     lastMove = { from: move.from, to: move.to };
     selectedSquare = null;
-    if (board) board.position(game.fen());
+    if (board) setBoardPosition(game.fen());
     updateHighlights();
     updateGameUi();
     addChatMessage('Remote Chess', (opponentId || 'Your friend') + ' played ' + move.san + '.', 'system');
@@ -2406,7 +2406,7 @@
     const latestMove = verboseHistory.length ? verboseHistory[verboseHistory.length - 1] : null;
     lastMove = latestMove ? { from: latestMove.from, to: latestMove.to } : null;
     selectedSquare = null;
-    if (board) board.position(game.fen());
+    if (board) setBoardPosition(game.fen());
     updateHighlights();
     updateGameUi();
     persistGameSession();
@@ -2527,6 +2527,8 @@
   }
 
   function initializeBoardAnnotations() {
+    if (annotationSvg && annotationSvg.parentNode) annotationSvg.parentNode.removeChild(annotationSvg);
+    annotationSvg = null;
     annotationBoardElement = el.myBoard.querySelector('.board-b72b1');
     if (!annotationBoardElement) return;
     annotationBoardElement.style.position = 'relative';
@@ -2577,7 +2579,8 @@
   }
 
   function handleBoardRightPointerDown(event) {
-    if (event.pointerType !== 'mouse' || event.button !== 2) return;
+    if (event.pointerType !== 'mouse' || event.button !== 2 ||
+        activeBoardPointer || activeBoardTouch || (event.buttons & 1)) return;
     const square = getSquareFromTarget(event.target);
     if (!square) return;
 
@@ -2634,6 +2637,7 @@
   function handleBoardRightPointerCancel(event) {
     if (!rightPointerGesture || event.pointerId !== rightPointerGesture.pointerId) return;
     rightPointerGesture = null;
+    try { el.myBoard.releasePointerCapture(event.pointerId); } catch (error) {}
     renderBoardAnnotations();
   }
 
@@ -2668,7 +2672,7 @@
     const result = submitBoardMove(selectedSquare, square, false);
     if (result) {
       clearSelection();
-      if (board) board.position(game.fen());
+      if (board) setBoardPosition(game.fen());
       updateHighlights();
     } else if (!piece) {
       clearSelection();
@@ -2789,10 +2793,13 @@
       return;
     }
     const piece = game.get(square);
+    const canMoveOrPremove = piece && piece.color === sideCode(myColour) &&
+      (canQueuePremove() || game.moves({ square: square }).length > 0);
     const squareElement = el.myBoard.querySelector('.square-' + square);
-    const sourceImage = squareElement ? squareElement.querySelector('img') : null;
+    const sourceImage = squareElement && canMoveOrPremove ? squareElement.querySelector('img') : null;
     activeBoardPointer = {
       pointerId: event.pointerId,
+      revision: interactionRevision,
       square: square,
       startX: event.clientX,
       startY: event.clientY,
@@ -2807,9 +2814,10 @@
 
   function handleBoardLeftPointerMove(event) {
     const gesture = activeBoardPointer;
-    if (!gesture || event.pointerType !== 'mouse' || event.pointerId !== gesture.pointerId) return;
+    if (!gesture || event.pointerType !== 'mouse' || event.pointerId !== gesture.pointerId ||
+        gesture.revision !== interactionRevision) return;
     const distance = Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY);
-    if (!gesture.dragging && distance > 7 && gesture.sourceImage) {
+    if (!gesture.dragging && distance >= BOARD_DRAG_THRESHOLD && gesture.sourceImage) {
       startMousePieceDrag(gesture, event);
     }
     if (!gesture.dragging) return;
@@ -2848,6 +2856,10 @@
     const distance = Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY);
     const destination = getSquareFromPoint(event.clientX, event.clientY);
     try { el.myBoard.releasePointerCapture(event.pointerId); } catch (error) {}
+    if (gesture.revision !== interactionRevision || !isBoardInteractive()) {
+      cleanupMousePieceDrag(gesture);
+      return;
+    }
 
     if (gesture.dragging) {
       cleanupMousePieceDrag(gesture);
@@ -2865,13 +2877,13 @@
       // Always render the authoritative Chess.js position. This also cleans
       // up invalid moves (including moves that fail to answer check) and
       // queued premoves, without relying on Chessboard.js drag callbacks.
-      if (board) board.position(game.fen());
+      if (board) setBoardPosition(game.fen());
       updateHighlights();
       return;
     }
 
     cleanupMousePieceDrag(gesture);
-    if (distance <= 7 && destination === gesture.square) {
+    if (distance < BOARD_DRAG_THRESHOLD && destination === gesture.square) {
       processSquareTap(gesture.square);
     }
   }
@@ -2880,8 +2892,9 @@
     if (!activeBoardPointer || event.pointerId !== activeBoardPointer.pointerId) return;
     const gesture = activeBoardPointer;
     activeBoardPointer = null;
+    try { el.myBoard.releasePointerCapture(event.pointerId); } catch (error) {}
     cleanupMousePieceDrag(gesture);
-    if (board) board.position(game.fen());
+    setBoardPosition(game.fen());
     updateHighlights();
   }
 
@@ -2968,23 +2981,56 @@
     clearHoverHighlights();
   }
 
-  function cancelActiveBoardGestures() {
+  function cancelActiveBoardInteractions() {
     const mouseGesture = activeBoardPointer;
     const touchGesture = activeBoardTouch;
+    const rightGesture = rightPointerGesture;
     activeBoardPointer = null;
     activeBoardTouch = null;
+    rightPointerGesture = null;
+    interactionRevision += 1;
     if (mouseGesture) {
       try { el.myBoard.releasePointerCapture(mouseGesture.pointerId); } catch (error) {}
     }
+    if (rightGesture) {
+      try { el.myBoard.releasePointerCapture(rightGesture.pointerId); } catch (error) {}
+    }
     cleanupMousePieceDrag(mouseGesture);
     cleanupTouchPieceDrag(touchGesture);
-    // Ignore the synthetic click that some browsers dispatch after a
-    // pointer is cancelled by a game-end or match-reset transition.
+    clearHoverHighlights();
+    document.querySelectorAll('body > .touch-drag-ghost, body > .piece-417db').forEach(function (node) {
+      node.remove();
+    });
     suppressBoardClickUntil = Date.now() + 700;
-    if (board) board.position(game.fen());
+  }
+
+  function setBoardPosition(fen) {
+    cancelActiveBoardInteractions();
+    if (!board) return;
+    board.position(fen);
+    window.requestAnimationFrame(function () {
+      renderBoardAnnotations();
+      updateHighlights();
+    });
+  }
+
+  function setBoardOrientation(colour) {
+    cancelActiveBoardInteractions();
+    if (!board) return;
+    board.orientation(colour);
+    initializeBoardAnnotations();
+    window.requestAnimationFrame(function () {
+      if (board) board.resize();
+      renderBoardAnnotations();
+      updateHighlights();
+    });
   }
 
   function handleBoardTouchStart(event) {
+    if (!isBoardInteractive()) {
+      activeBoardTouch = null;
+      return;
+    }
     if (event.cancelable) event.preventDefault();
     event.stopPropagation();
 
@@ -3003,6 +3049,7 @@
 
     activeBoardTouch = {
       identifier: touch.identifier,
+      revision: interactionRevision,
       square: square,
       startX: touch.clientX,
       startY: touch.clientY,
@@ -3028,7 +3075,7 @@
       touch.clientX - gesture.startX,
       touch.clientY - gesture.startY
     );
-    if (!gesture.dragging && distance > 12 && gesture.sourceImage) {
+    if (!gesture.dragging && distance >= BOARD_DRAG_THRESHOLD && gesture.sourceImage) {
       startTouchPieceDrag(gesture, touch);
     }
     if (gesture.dragging) updateTouchDragPreview(gesture, touch);
@@ -3056,26 +3103,29 @@
     if (gesture.dragging) {
       const destination = getSquareFromPoint(touch.clientX, touch.clientY);
       cleanupTouchPieceDrag(gesture);
+      if (gesture.revision !== interactionRevision || !isBoardInteractive()) return;
 
       if (destination && destination !== gesture.square) {
-        const move = submitBoardMove(gesture.square, destination, true);
-        if (move) {
-          if (board) board.position(game.fen());
-          updateHighlights();
-          return;
+        const targetPiece = game.get(destination);
+        if (targetPiece && targetPiece.color === sideCode(myColour)) {
+          selectSquare(destination);
+        } else {
+          selectedSquare = null;
+          submitBoardMove(gesture.square, destination, true);
         }
+      } else if (destination === gesture.square && distance < BOARD_DRAG_THRESHOLD) {
+        processSquareTap(gesture.square);
       }
 
-      // Invalid drops, drops outside the board, and drops back on the source
-      // all restore the authoritative position without consuming a move.
-      if (board) board.position(game.fen());
+      setBoardPosition(game.fen());
       updateHighlights();
       return;
     }
 
     // A short touch remains the original tap-select / tap-destination gesture.
     const endSquare = getSquareFromPoint(touch.clientX, touch.clientY);
-    if (distance <= 14 && endSquare === gesture.square) {
+    if (distance < BOARD_DRAG_THRESHOLD && endSquare === gesture.square &&
+        gesture.revision === interactionRevision && isBoardInteractive()) {
       processSquareTap(gesture.square);
     }
   }
@@ -3086,6 +3136,7 @@
     cleanupTouchPieceDrag(activeBoardTouch);
     activeBoardTouch = null;
     suppressBoardClickUntil = Date.now() + 500;
+    setBoardPosition(game.fen());
   }
 
 
@@ -3128,7 +3179,7 @@
       clockState: clockState
     });
     SoundFX.playMove(move, game.in_check());
-    if (!fromDrag && board) board.position(game.fen());
+    if (!fromDrag && board) setBoardPosition(game.fen());
     updateHighlights();
     updateGameUi();
     addChatMessage('Remote Chess', 'You played ' + move.san + '.', 'system');
@@ -3138,7 +3189,10 @@
   function updateHighlights() {
     const squares = el.myBoard.querySelectorAll('.square-55d63');
     squares.forEach(function (square) {
-      square.classList.remove('selected-square', 'last-move', 'in-check', 'premove-source', 'premove-target');
+      square.classList.remove(
+        'selected-square', 'last-move', 'in-check', 'premove-source',
+        'premove-target', 'square-hover-origin', 'square-hover-target', 'square-hover-capture'
+      );
     });
 
     if (lastMove) {
@@ -3150,6 +3204,14 @@
     if (selectedSquare) {
       const selected = el.myBoard.querySelector('.square-' + selectedSquare);
       if (selected) selected.classList.add('selected-square');
+      if (isPlayersTurn()) {
+        game.moves({ square: selectedSquare, verbose: true }).forEach(function (move) {
+          const target = el.myBoard.querySelector('.square-' + move.to);
+          if (target) target.classList.add(
+            move.captured ? 'square-hover-capture' : 'square-hover-target'
+          );
+        });
+      }
     }
 
     if (pendingPremove) {
@@ -3293,7 +3355,7 @@
     SoundFX.playGameOver();
     selectedSquare = null;
     pendingPremove = null;
-    cancelActiveBoardGestures();
+    cancelActiveBoardInteractions();
     clearHoverHighlights();
     stopSessionPersistence();
     stopResumeRetryLoop();
@@ -3539,7 +3601,7 @@
     incomingRematchConfig = null;
     myColour = assignedColour;
     selectedTimeControl = normalizeTimeControl(timeControl);
-    cancelActiveBoardGestures();
+    cancelActiveBoardInteractions();
     game = new Chess();
     currentPly = 0;
     gameOver = false;
@@ -3571,8 +3633,8 @@
     el.opponentColour.textContent = otherColour(myColour).charAt(0).toUpperCase() + otherColour(myColour).slice(1);
     el.yourColour.textContent = myColour.charAt(0).toUpperCase() + myColour.slice(1);
     if (board) {
-      board.orientation(myColour);
-      board.position(game.fen());
+      setBoardOrientation(myColour);
+      setBoardPosition(game.fen());
     }
     el.boardHint.textContent = 'Waiting for both players to sync the time control.';
     addChatMessage('Remote Chess', 'The rematch is ready. Good luck!', 'system');
