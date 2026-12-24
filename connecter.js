@@ -2733,7 +2733,11 @@
     addChatMessage('Remote Chess', (opponentId || 'Your friend') + ' played ' + move.san + '.', 'system');
     if (board) setBoardPosition(game.fen());
     updateHighlights();
-    updateGameUi();
+
+    // The receiving client must also end the game directly from the applied
+    // position, rather than relying on a secondary UI refresh to detect mate.
+    if (terminal) finishGame(terminal.winner, terminal.message, true, true);
+    else updateGameUi();
 
     if (!gameOver) {
       const stored = persistGameSession();
@@ -3618,7 +3622,11 @@
     if (!fromDrag && board) setBoardPosition(game.fen());
     updateHighlights();
     addChatMessage('Remote Chess', 'You played ' + move.san + '.', 'system');
-    updateGameUi();
+
+    // Do not depend on a later generic UI refresh to notice checkmate or draw.
+    // Finish synchronously on the same client that made the terminal move.
+    if (terminal) finishGame(terminal.winner, terminal.message, true, true);
+    else updateGameUi();
     return move;
   }
 
@@ -3781,6 +3789,14 @@
 
   function finishGame(winner, message, notifyPeer, preserveFinalMove) {
     if (gameOver) return;
+
+    // Capture the precise remaining time, then freeze locally before any
+    // networking, animation, or result-card work can leave the interval alive.
+    const finalClockState = GameClock.snapshot();
+    GameClock.applyFrozenState(finalClockState);
+    GameClock.stop();
+    GameClock.render();
+
     if (notifyPeer && connection && connection.open && gameId) {
       sendPacket({
         type: 'game-end',
@@ -3791,7 +3807,7 @@
         history: game.history(),
         currentPly: currentPly,
         timeControl: { minutes: selectedTimeControl.minutes, increment: selectedTimeControl.increment },
-        clockState: GameClock.snapshot()
+        clockState: finalClockState
       });
     }
     gameOver = true;
@@ -3799,6 +3815,8 @@
     gameResult = { winner: winner, message: safeText(message, 300) };
     completedGameId = gameId || null;
     completedOpponentId = opponentId || null;
+    // Keep this second stop as a defensive guard against any clock state
+    // changes triggered while the terminal packet was being delivered.
     GameClock.stop();
     GameClock.render();
     SoundFX.playGameOver();
