@@ -84,7 +84,8 @@
     el.connectionStatus.classList.toggle('error', kind === 'error');
     el.connectionStatus.classList.toggle('success', kind === 'success');
     el.connectionPill.classList.toggle('connected', kind === 'success');
-    el.connectionPillText.textContent = kind === 'success' ? 'Connected' : (kind === 'error' ? 'Connection issue' : 'Connecting…');
+    el.connectionPill.classList.toggle('ready', kind === 'ready');
+    el.connectionPillText.textContent = kind === 'success' ? 'Connected' : (kind === 'error' ? 'Connection issue' : (kind === 'ready' ? 'Ready to play' : 'Connecting…'));
   }
 
   function showToast(message, kind) {
@@ -735,7 +736,7 @@
 
   peer.on('open', function (id) {
     el.playerID.textContent = id;
-    setConnectionStatus('Your room is ready. Share your code with a friend.');
+    setConnectionStatus('Your room is ready. Share your code with a friend.', 'ready');
   });
 
   peer.on('connection', function (conn) {
