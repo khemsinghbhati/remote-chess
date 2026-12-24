@@ -484,6 +484,9 @@
     el.myBoard.addEventListener('touchmove', handleBoardTouchMove, { passive: false });
     el.myBoard.addEventListener('touchend', handleBoardTouchEnd, { passive: false });
     el.myBoard.addEventListener('touchcancel', handleBoardTouchCancel, { passive: false });
+    el.myBoard.addEventListener('pointerover', handleBoardPointerOver);
+    el.myBoard.addEventListener('pointerout', handleBoardPointerOut);
+    el.myBoard.addEventListener('pointerleave', clearHoverHighlights);
 
     window.requestAnimationFrame(function () {
       if (board) board.resize();
@@ -804,6 +807,7 @@
 
   function processSquareTap(square) {
     if (!square || !isPlayersTurn()) return;
+    clearHoverHighlights();
     const piece = game.get(square);
 
     // First tap selects one of your pieces.
@@ -835,8 +839,50 @@
     }
   }
 
+  function handleBoardPointerOver(event) {
+    if (event.pointerType && event.pointerType !== 'mouse') return;
+    if (selectedSquare || !isPlayersTurn()) {
+      clearHoverHighlights();
+      return;
+    }
+
+    const square = getSquareFromTarget(event.target);
+    if (!square || square === hoveredSquare) return;
+    clearHoverHighlights();
+
+    const piece = game.get(square);
+    if (!piece || piece.color !== sideCode(myColour)) return;
+
+    const moves = game.moves({ square: square, verbose: true });
+    if (!moves.length) return;
+
+    hoveredSquare = square;
+    const origin = el.myBoard.querySelector('.square-' + square);
+    if (origin) origin.classList.add('square-hover-origin');
+
+    moves.forEach(function (move) {
+      const target = el.myBoard.querySelector('.square-' + move.to);
+      if (target) target.classList.add(move.captured ? 'square-hover-capture' : 'square-hover-target');
+    });
+  }
+
+  function handleBoardPointerOut(event) {
+    if (event.relatedTarget && el.myBoard.contains(event.relatedTarget)) return;
+    clearHoverHighlights();
+  }
+
+  function clearHoverHighlights() {
+    hoveredSquare = null;
+    if (!el.myBoard) return;
+    el.myBoard.querySelectorAll('.square-hover-origin, .square-hover-target, .square-hover-capture')
+      .forEach(function (square) {
+        square.classList.remove('square-hover-origin', 'square-hover-target', 'square-hover-capture');
+      });
+  }
+
   function handleBoardClick(event) {
     if (Date.now() < suppressBoardClickUntil) return;
+    clearHoverHighlights();
     processSquareTap(getSquareFromTarget(event.target));
   }
 
