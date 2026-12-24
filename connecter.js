@@ -2533,16 +2533,16 @@
 
       case 'sync-request':
         if (!gameId || packet.gameId !== gameId) break;
-        sendPacket({
-          type: 'state',
-          gameId: gameId,
-          fen: game.fen(),
-          history: game.history(),
-          currentPly: currentPly,
-          clockState: GameClock.snapshot(),
-          clockCapturedAt: Date.now()
-        });
         if (gameOver && gameResult) {
+          sendPacket({
+            type: 'state',
+            gameId: gameId,
+            fen: game.fen(),
+            history: game.history(),
+            currentPly: currentPly,
+            clockState: GameClock.snapshot(),
+            clockCapturedAt: Date.now()
+          });
           sendPacket({
             type: 'game-end',
             gameId: gameId,
