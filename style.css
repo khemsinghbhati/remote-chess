@@ -612,7 +612,11 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 #gameShell[hidden] {
   display: none !important;
 }
-#myBoard .square-55d63.in-check { background: #e98991 !important; }
+/* The side-to-move king is highlighted on both clients after every checking move. */
+#myBoard .square-55d63.in-check {
+  background: #ed6874 !important;
+  box-shadow: inset 0 0 0 4px rgba(157, 28, 43, .82);
+}
 #myBoard .square-55d63.premove-source {
   outline: 3px dashed rgba(134, 109, 174, .95);
   outline-offset: -5px;
