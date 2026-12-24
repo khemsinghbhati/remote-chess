@@ -3270,7 +3270,7 @@
           selectedSquare = null;
           submitBoardMove(gesture.square, destination, true);
         }
-      } else if (destination === gesture.square && distance < BOARD_DRAG_THRESHOLD) {
+      } else if (destination === gesture.square) {
         processSquareTap(gesture.square);
       } else {
         selectedSquare = null;
@@ -3516,7 +3516,7 @@
           selectedSquare = null;
           submitBoardMove(gesture.square, destination, true);
         }
-      } else if (destination === gesture.square && distance < BOARD_DRAG_THRESHOLD) {
+      } else if (destination === gesture.square) {
         processSquareTap(gesture.square);
       } else {
         selectedSquare = null;
