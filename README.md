@@ -16,7 +16,8 @@ To publish it, enable GitHub Pages once in **Settings → Pages → Build and de
 - Drag-and-drop and click-to-move controls.
 - Pawn promotion, check highlighting, checkmate and draw detection.
 - In-game chat, draw offers, resignation, and rematches with fresh time-control and colour choices.
-- Chess.com-style move history panel and an over-board game-over/rematch overlay with animated action feedback and ping sounds.
+- Chess.com-style move history panel, automatic last-move highlighting, and an over-board game-over/rematch overlay with animated action feedback and ping sounds.
+- Mobile game controls directly below the board, with the move list and chat following them.
 - Move, capture, castling, check, game-over and chat notification sounds with a mute toggle.
 - Hover previews of legal destinations and captures; mouse click/tap to select a piece and click/tap its destination on PC or mobile; right-click square markers and right-drag arrows.
 - Preset or custom chess clocks (minutes + per-move increment), synchronized between players for each game.
@@ -38,7 +39,9 @@ Each browser maintains its own Chess.js game state. Legal moves and game events 
 
 Remote Chess uses PeerJS only for the signaling handshake that lets two player codes find each other. Chess moves and chat travel directly between the two browsers over a WebRTC data channel; the app does not use a TURN relay or a server to carry game data.
 
-The app gathers local network candidates and uses Google's public STUN server to discover a server-reflexive address. This allows WebRTC to attempt a direct connection both on the same Wi-Fi and across different networks. Some campus or guest Wi-Fi networks isolate clients or block peer-to-peer traffic; a browser app cannot bypass those network restrictions.
+The app automatically gathers local host candidates and server-reflexive candidates from multiple public STUN endpoints (Google and Cloudflare). ICE checks all gathered paths and prefers a working direct route; a small candidate pool is pre-gathered to reduce setup delays. This improves route discovery when an individual STUN endpoint is blocked or unavailable.
+
+STUN only discovers addresses; it does not relay data. If a campus or guest Wi-Fi network isolates clients, blocks every direct peer-to-peer route, or blocks the necessary UDP traffic, a TURN relay is required. A static public GitHub Pages app cannot create a TURN relay or mint authenticated TURN credentials by itself, so those network policies cannot be bypassed from browser code alone. The app must not claim that every network can be traversed without a properly provisioned relay service.
 
 PeerJS's public signaling service is still needed to exchange the initial connection handshake, so both devices need internet access. It does not carry the chess moves or chat after the direct data channel opens. The browser logs selected ICE candidate types without logging private IP addresses, which helps diagnose direct connection failures.
 
