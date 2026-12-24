@@ -1005,8 +1005,8 @@
     };
     board = Chessboard('myBoard', config);
 
-    // Mobile touch is handled in the capture phase so Chessboard.js cannot
-    // turn a tap into an accidental drag. Tap a piece, then tap its destination.
+    // Mobile touch gestures are handled in the capture phase: short touches
+    // retain tap-to-select/tap-to-move, while longer finger movements drag pieces.
     el.myBoard.addEventListener('click', handleBoardClick);
     el.myBoard.addEventListener('touchstart', handleBoardTouchStart, { passive: false, capture: true });
     el.myBoard.addEventListener('touchmove', handleBoardTouchMove, { passive: false, capture: true });
