@@ -2046,8 +2046,8 @@
 
   // ICE automatically checks local host candidates and server-reflexive
   // candidates. Multiple STUN endpoints improve route discovery when one
-  // provider is unreachable; a small candidate pool starts gathering before
-  // the user initiates a challenge. Local host candidates remain enabled.
+  // provider is unreachable; a small candidate pool pre-gathers candidates
+  // as the peer connection is created, before its SDP offer is generated.
   //
   // This static GitHub Pages client has no TURN credentials. If a network
   // isolates wireless clients or blocks every direct ICE path, only a TURN
