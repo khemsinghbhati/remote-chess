@@ -1011,8 +1011,9 @@
       if (!sameControl || !GameClock.canApplyRemoteState(snapshot.clockState)) {
         GameClock.stop();
         if (!GameClock.configure(validated.timeControl)) return 'invalid';
-        updateTimeControlUi();
       }
+      selectedTimeControl = validated.timeControl;
+      updateTimeControlUi();
     }
 
     if (shouldAdoptRemote) {
