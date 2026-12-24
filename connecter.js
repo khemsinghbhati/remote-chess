@@ -2606,15 +2606,6 @@
         if (!gameId || packet.gameId !== gameId) break;
         if (gameOver && gameResult) {
           sendPacket({
-            type: 'state',
-            gameId: gameId,
-            fen: game.fen(),
-            history: game.history(),
-            currentPly: currentPly,
-            clockState: GameClock.snapshot(),
-            clockCapturedAt: Date.now()
-          });
-          sendPacket({
             type: 'resume-rejected',
             gameId: gameId,
             reason: 'game-ended',
