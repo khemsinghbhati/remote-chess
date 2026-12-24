@@ -5,21 +5,54 @@
 (function () {
   'use strict';
 
-  let playerId = (localStorage.getItem('myID') || '').trim();
+  // Fail visibly instead of crashing halfway through initialization when a CDN
+  // dependency is blocked or has not loaded.
+  if (typeof window.Chess !== 'function' ||
+      typeof window.Chessboard !== 'function' ||
+      typeof window.jQuery !== 'function' || typeof window.$ !== 'function') {
+    const status = document.getElementById('connectionStatus');
+    if (status) {
+      status.textContent = 'A required chess library could not be loaded. Check your connection or content blocker, then reload.';
+      status.classList.add('error');
+    }
+    return;
+  }
+
+  function storageGet(key) {
+    try { return window.localStorage.getItem(key); } catch (error) { return null; }
+  }
+  function storageSet(key, value) {
+    try { window.localStorage.setItem(key, value); return true; } catch (error) { return false; }
+  }
+  function storageRemove(key) {
+    try { window.localStorage.removeItem(key); return true; } catch (error) { return false; }
+  }
+
+  let playerId = (storageGet('myID') || '').trim();
   const validPlayerCode = /^[A-Za-z0-9]{1,12}$/.test(playerId);
   const legacyPlayerCode = /^[A-Za-z0-9]{13,64}$/.test(playerId);
   if (!validPlayerCode && !legacyPlayerCode) {
-    try { localStorage.removeItem('myID'); } catch (error) {}
+    try { storageRemove('myID'); } catch (error) {}
     playerId = '';
   } else if (legacyPlayerCode) {
     let hasActiveLegacyGame = false;
     try {
-      const legacySession = JSON.parse(localStorage.getItem('remoteChessGame:' + playerId) || 'null');
-      hasActiveLegacyGame = !!(legacySession && legacySession.gameOver !== true &&
-        typeof legacySession.opponentId === 'string' && legacySession.opponentId);
+      const legacySession = JSON.parse(storageGet('remoteChessGame:' + playerId) || 'null');
+      hasActiveLegacyGame = !!(legacySession &&
+        legacySession.version === 1 &&
+        legacySession.gameStarted === true &&
+        legacySession.gameOver === false &&
+        typeof legacySession.gameId === 'string' &&
+        /^[A-Za-z0-9_-]{8,140}$/.test(legacySession.gameId) &&
+        Array.isArray(legacySession.history) &&
+        legacySession.history.length <= 600 &&
+        legacySession.currentPly === legacySession.history.length &&
+        typeof legacySession.fen === 'string' &&
+        typeof legacySession.opponentId === 'string' &&
+        /^[A-Za-z0-9]{1,64}$/.test(legacySession.opponentId));
     } catch (error) {}
     if (!hasActiveLegacyGame) {
-      try { localStorage.removeItem('myID'); } catch (error) {}
+      try { storageRemove('myID'); } catch (error) {}
       playerId = '';
     }
   }
@@ -90,6 +123,10 @@
     gameOverCard: document.getElementById('gameOverCard'),
     gameOverTitle: document.getElementById('gameOverTitle'),
     gameOverMessage: document.getElementById('gameOverMessage'),
+    viewBoardButton: document.getElementById('viewBoardButton'),
+    showResultButton: document.getElementById('showResultButton'),
+    backToRoomButton: document.getElementById('backToRoomButton'),
+    abandonSavedGameButton: document.getElementById('abandonSavedGameButton'),
     rematchButton: document.getElementById('rematchButton'),
     rematchStatus: document.getElementById('rematchStatus'),
     chatForm: document.getElementById('chatForm'),
@@ -162,6 +199,10 @@
   let rightPointerGesture = null;
   let activeBoardPointer = null;
   let activeBoardTouch = null;
+  let interactionRevision = 0;
+  let automaticReconnectAttempts = 0;
+  const MAX_AUTOMATIC_RECONNECT_ATTEMPTS = 8;
+  const BOARD_DRAG_THRESHOLD = 16;
   let selectedTimeControl = { minutes: 3, increment: 2 };
   let rematchTimeControl = { minutes: 3, increment: 2 };
 
@@ -260,7 +301,7 @@
       chat: [740, 988],
       ping: [880, 1175]
     };
-    let muted = localStorage.getItem('remoteChessMuted') === 'true';
+    let muted = storageGet('remoteChessMuted') === 'true';
     let audioContext = null;
 
     function context() {
@@ -321,7 +362,7 @@
       },
       toggle: function () {
         muted = !muted;
-        localStorage.setItem('remoteChessMuted', muted ? 'true' : 'false');
+        storageSet('remoteChessMuted', muted ? 'true' : 'false');
         renderToggle();
         if (!muted) context();
         return muted;
@@ -384,7 +425,7 @@
       if (!element) return;
       element.textContent = enabled ? formatTime(remaining[side]) : 'No clock';
       element.classList.toggle('active-turn', enabled && running && activeColor === side);
-      element.classList.toggle('low-time', enabled && remaining[side] <= 10000);
+      element.classList.toggle('low-time', enabled && running && remaining[side] <= 10000);
       element.classList.toggle('disabled-clock', !enabled);
     }
 
@@ -490,9 +531,34 @@
       return true;
     }
 
+    function applyFrozenState(state) {
+      if (!enabled) return !!state && state.enabled === false;
+      if (!isValidState(state)) return false;
+      stopTimer();
+      remaining = { w: state.whiteMs, b: state.blackMs };
+      activeColor = state.activeColor;
+      render();
+      return true;
+    }
+
+    function setExpired(colour) {
+      if (!enabled || (colour !== 'w' && colour !== 'b')) return false;
+      stopTimer();
+      remaining[colour] = 0;
+      render();
+      return true;
+    }
+
+    // A snapshot is read-only. Call tick() explicitly when a caller needs to
+    // process a timeout; merely reading clock state must never end a game.
     function snapshot() {
-      if (running) tick();
-      return snapshotWithoutTick();
+      const state = snapshotWithoutTick();
+      if (running && enabled) {
+        const elapsed = Math.max(0, performance.now() - lastTick);
+        state[activeColor === 'w' ? 'whiteMs' : 'blackMs'] =
+          Math.max(0, Math.round(remaining[activeColor] - elapsed));
+      }
+      return state;
     }
 
     return {
@@ -503,6 +569,8 @@
       tick: tick,
       completeMove: completeMove,
       applyRemoteState: applyRemoteState,
+      applyFrozenState: applyFrozenState,
+      setExpired: setExpired,
       canApplyRemoteState: isValidState,
       snapshot: snapshot,
       render: render,
@@ -513,7 +581,7 @@
   }());
 
 
-  el.playerID.textContent = playerId;
+  el.playerID.textContent = playerId || 'Assigning your code…';
   GameClock.configure(selectedTimeControl);
   updateTimeControlUi();
   SoundFX.renderToggle();
@@ -749,7 +817,7 @@
     // Recovery is deliberately scoped to an actual, unfinished game.
     if (!gameId || !opponentId || !gameStarted || gameOver) {
       try {
-        if (GAME_SESSION_STORAGE_KEY) localStorage.removeItem(GAME_SESSION_STORAGE_KEY);
+        if (GAME_SESSION_STORAGE_KEY) storageRemove(GAME_SESSION_STORAGE_KEY);
       } catch (error) {}
       savedGameSession = null;
       return false;
@@ -760,12 +828,12 @@
       // Re-check lifecycle after taking it so a timeout cannot re-save a
       // completed match immediately after finishGame removed its snapshot.
       if (!gameStarted || gameOver) {
-        localStorage.removeItem(GAME_SESSION_STORAGE_KEY);
+        storageRemove(GAME_SESSION_STORAGE_KEY);
         savedGameSession = null;
         return false;
       }
       snapshot.pendingMoves = pendingMovePackets.slice(0, 30);
-      localStorage.setItem(GAME_SESSION_STORAGE_KEY, JSON.stringify(snapshot));
+      storageSet(GAME_SESSION_STORAGE_KEY, JSON.stringify(snapshot));
       savedGameSession = snapshot;
       return true;
     } catch (error) {
@@ -781,7 +849,7 @@
       window.clearTimeout(automaticReconnectTimer);
       automaticReconnectTimer = null;
     }
-    try { localStorage.removeItem(GAME_SESSION_STORAGE_KEY); } catch (error) {}
+    try { storageRemove(GAME_SESSION_STORAGE_KEY); } catch (error) {}
     gameId = '';
     gameSyncReady = false;
     savedGameSession = null;
@@ -965,7 +1033,7 @@
   function restoreSavedGame() {
     let snapshot = null;
     try {
-      const raw = localStorage.getItem(GAME_SESSION_STORAGE_KEY);
+      const raw = storageGet(GAME_SESSION_STORAGE_KEY);
       if (raw) snapshot = JSON.parse(raw);
     } catch (error) {
       console.warn('Could not read the saved chess game:', error);
@@ -974,7 +1042,7 @@
 
     const restored = restoreGameSnapshot(snapshot, 'local');
     if (!restored) {
-      try { localStorage.removeItem(GAME_SESSION_STORAGE_KEY); } catch (error) {}
+      try { storageRemove(GAME_SESSION_STORAGE_KEY); } catch (error) {}
       return false;
     }
 
@@ -3196,7 +3264,7 @@
       automaticReconnectTimer = null;
     }
     try {
-      if (GAME_SESSION_STORAGE_KEY) localStorage.removeItem(GAME_SESSION_STORAGE_KEY);
+      if (GAME_SESSION_STORAGE_KEY) storageRemove(GAME_SESSION_STORAGE_KEY);
     } catch (error) {}
     savedGameSession = null;
     if (!connection || !connection.open) {
@@ -3786,7 +3854,7 @@
         playerId = id;
         GAME_SESSION_STORAGE_KEY = 'remoteChessGame:' + playerId;
         try {
-          localStorage.setItem('myID', playerId);
+          storageSet('myID', playerId);
         } catch (error) {
           console.warn('Could not save the automatically assigned player code:', error);
         }
