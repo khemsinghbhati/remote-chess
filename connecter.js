@@ -777,19 +777,17 @@
         });
       },
       send: function (packet) {
-        if (!nativeConn.open || !dataChannel || dataChannel.readyState !== 'open') return false;
-        try {
-          dataChannel.send(JSON.stringify(packet));
-          return true;
-        } catch (error) {
-          console.error('Could not send native WebRTC packet:', error);
-          return false;
+        if (!nativeConn.open || !dataChannel || dataChannel.readyState !== 'open') {
+          throw new Error('The native WebRTC data channel is not open.');
         }
+        dataChannel.send(JSON.stringify(packet));
+        return true;
       },
       close: function () {
         if (closed) return;
         closed = true;
         nativeConn.open = false;
+        nativeConnections.delete(connectionId);
         try { if (dataChannel) dataChannel.close(); } catch (error) {}
         try { pc.close(); } catch (error) {}
       },
