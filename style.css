@@ -513,3 +513,66 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .rematch-setup-panel .time-setup-footer { justify-content: flex-start; margin: 10px 0; }
 .rematch-setup-actions { margin-top: 12px; }
 #rematchCustomTimeFields { align-items: end; }
+
+
+/* Chess.com-style move history, action feedback, and result overlay */
+.moves-card { padding: 20px; min-height: 190px; }
+.moves-heading { margin-bottom: 12px; }
+.moves-heading h2 { margin: 0; color: #4b4e46; font: 600 1.28rem "Fredoka", sans-serif; }
+.move-total { color: #a09f94; font-size: .68rem; font-weight: 700; white-space: nowrap; }
+.move-list {
+  display: grid; align-content: start; gap: 3px; max-height: 330px; min-height: 112px;
+  overflow-y: auto; padding: 5px 3px; border-radius: 12px;
+  scrollbar-width: thin; scrollbar-color: #d8dfd3 transparent;
+}
+.move-list-empty { display: grid; min-height: 96px; place-items: center; color: #aaa89d; font-size: .78rem; }
+.move-row {
+  display: grid; grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4px; min-height: 33px; align-items: center; border-radius: 8px;
+}
+.move-number { padding-left: 7px; color: #a4a397; font: 600 .7rem "DM Sans", sans-serif; }
+.move-cell {
+  min-width: 0; padding: 7px 9px; border-radius: 7px; color: #5e6258;
+  font: 600 .78rem "DM Sans", sans-serif; font-variant-numeric: tabular-nums;
+}
+.move-cell.last-move { background: #e7f1e5; color: #315d41; box-shadow: inset 0 0 0 1px #c6ddc6; }
+.move-cell.empty { color: transparent; }
+.board-card { position: relative; }
+.board-game-overlay {
+  position: absolute; z-index: 12; inset: 62px 20px 58px;
+  display: grid; place-items: center; padding: 14px;
+  border-radius: 17px; background: rgba(35, 43, 37, .43);
+  -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+  animation: board-overlay-in .24s ease-out both;
+}
+.board-game-overlay[hidden] { display: none !important; }
+.board-overlay-panel {
+  width: min(100%, 460px); max-height: 100%; overflow-y: auto;
+  border: 1px solid rgba(255,255,255,.75); border-radius: 19px;
+  padding: 15px; background: rgba(255,253,248,.98); box-shadow: 0 20px 55px rgba(20,28,22,.24);
+}
+.board-overlay-panel .game-over-card { margin: 0; padding: 18px; }
+.board-overlay-panel .prompt-card { margin: 0 0 12px; }
+.board-overlay-panel .rematch-setup-panel { background: #fffdf8; }
+@keyframes board-overlay-in {
+  from { opacity: 0; transform: scale(.97); }
+  to { opacity: 1; transform: scale(1); }
+}
+.action-bounce { animation: action-bounce .62s cubic-bezier(.25,.8,.35,1.25); transform-origin: center; }
+@keyframes action-bounce {
+  0%, 100% { transform: translateY(0) scale(1); }
+  25% { transform: translateY(-7px) scale(1.035); }
+  48% { transform: translateY(0) scale(.98); }
+  68% { transform: translateY(-3px) scale(1.015); }
+  84% { transform: translateY(0) scale(1); }
+}
+@media (max-width: 680px) {
+  .board-game-overlay { inset: 49px 10px 52px; padding: 8px; }
+  .board-overlay-panel { padding: 10px; }
+  .board-overlay-panel .game-over-card { padding: 13px; }
+  .moves-card { min-height: 150px; }
+  .move-list { max-height: 230px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .action-bounce, .board-game-overlay { animation: none !important; }
+}
