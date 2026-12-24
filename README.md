@@ -35,21 +35,11 @@ Each browser maintains its own Chess.js game state. Legal moves and game events 
 
 ## Direct peer-to-peer networking
 
-Remote Chess uses PeerJS only for the signaling handshake that lets two player codes find each other. Once a connection is established, chess moves and chat travel directly between the two browsers; the app does not use a TURN relay or a server to carry game data.
+Remote Chess uses PeerJS only for the signaling handshake that lets two player codes find each other. Chess moves and chat travel directly between the two browsers over a WebRTC data channel; the app does not use a TURN relay or a server to carry game data.
 
-### Same Wi-Fi / college LAN
+The app gathers local network candidates and uses Google's public STUN server to discover a server-reflexive address. This allows WebRTC to attempt a direct connection both on the same Wi-Fi and across different networks. Some campus or guest Wi-Fi networks isolate clients or block peer-to-peer traffic; a browser app cannot bypass those network restrictions.
 
-On the connection screen, enable **Both devices are on the same Wi-Fi / LAN** on both devices. Reloading applies the setting. In this mode, WebRTC is configured with an empty ICE-server list, so it gathers and tries local host candidates only. It does not contact STUN or TURN servers.
-
-This mode requires both devices to be allowed to communicate with one another on the local network. Some campus and guest Wi-Fi networks enable client isolation, VLAN separation, or firewall rules that block device-to-device traffic. A browser app cannot bypass those network restrictions; the network administrator would need to allow peer-to-peer traffic between clients.
-
-### Direct peer-to-peer over different networks
-
-Leave LAN-only mode unchecked. The browser gathers local host candidates and also uses Google's public STUN server to discover a server-reflexive address. There is still no TURN relay: if the networks cannot establish a direct peer-to-peer route, the connection will fail rather than relay game data through a third party.
-
-PeerJS's public signaling service is still needed to exchange the initial connection handshake, so both devices need internet access. It does not carry the chess moves or chat after the direct data channel opens.
-
-When a game connects, the browser logs the selected ICE candidate types (without logging private IP addresses). A host-to-host candidate pair indicates that the selected route is local/direct.
+PeerJS's public signaling service is still needed to exchange the initial connection handshake, so both devices need internet access. It does not carry the chess moves or chat after the direct data channel opens. The browser logs selected ICE candidate types without logging private IP addresses, which helps diagnose direct connection failures.
 
 ## Run locally
 
