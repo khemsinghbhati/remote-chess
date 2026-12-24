@@ -245,7 +245,9 @@
   }
 
   function updatePreGameControls() {
-    const locked = !!(pendingChallenge || incomingChallenge);
+    const handshakePending = !!(connection && connection.open &&
+      activeMatchToken && !gameStarted && !gameOver);
+    const locked = !!(pendingChallenge || incomingChallenge || handshakePending || gameStarted);
     el.timePresets.forEach(function (button) { button.disabled = locked; });
     el.customTimeButton.disabled = locked;
     el.preferredColour.disabled = locked;
@@ -255,7 +257,8 @@
 
   function setTimeControl(minutes, increment) {
     const normalized = normalizeTimeControl({ minutes: minutes, increment: increment });
-    if (!normalized || gameStarted || pendingChallenge || incomingChallenge) return false;
+    if (!normalized || gameStarted || pendingChallenge || incomingChallenge ||
+        (connection && connection.open && activeMatchToken && !gameOver)) return false;
     selectedTimeControl = normalized;
     GameClock.configure(normalized);
     updateTimeControlUi();
@@ -1001,6 +1004,13 @@
       lastMove = latestMove ? { from: latestMove.from, to: latestMove.to } : null;
     } else if (shouldAdoptRemoteLifecycle) {
       gameStarted = true;
+    }
+
+    if (shouldAdoptRemoteClock && !sameControl) {
+      GameClock.stop();
+      if (!GameClock.configure(validated.timeControl)) return 'invalid';
+      selectedTimeControl = validated.timeControl;
+      updateTimeControlUi();
     }
 
     if (shouldAdoptRemoteClock) {
@@ -2310,6 +2320,7 @@
           }
           gameStarted = true;
           gameSyncReady = true;
+          updatePreGameControls();
           gameResult = null;
           addChatMessage('Remote Chess', 'The clocks are running. Good luck!', 'system');
           updateGameUi();
@@ -2650,12 +2661,17 @@
       drawOfferSent = false;
       updateControlAvailability();
     }
+    if (incomingDrawOffer) {
+      incomingDrawOffer = false;
+      el.drawPrompt.hidden = true;
+      addChatMessage('Remote Chess', 'Your friend withdrew the draw offer by playing a move.', 'system');
+    }
     pendingMovePackets = pendingMovePackets.filter(function (pending) {
       return pending.ply >= packet.ply;
     });
     lastMove = { from: move.from, to: move.to };
     selectedSquare = null;
-    SoundFX.playMove(move, !terminal && game.in_check());
+    if (!terminal) SoundFX.playMove(move, game.in_check());
     addChatMessage('Remote Chess', (opponentId || 'Your friend') + ' played ' + move.san + '.', 'system');
     if (board) setBoardPosition(game.fen());
     updateHighlights();
@@ -3506,6 +3522,10 @@
       incomingDrawOffer = false;
       el.drawPrompt.hidden = true;
     }
+    if (drawOfferSent) {
+      drawOfferSent = false;
+      updateControlAvailability();
+    }
     enqueueReliableMove({
       type: 'move',
       from: move.from,
@@ -3514,7 +3534,7 @@
       ply: currentPly,
       clockState: clockState
     }, !terminal);
-    SoundFX.playMove(move, !terminal && game.in_check());
+    if (!terminal) SoundFX.playMove(move, game.in_check());
     if (!fromDrag && board) setBoardPosition(game.fen());
     updateHighlights();
     addChatMessage('Remote Chess', 'You played ' + move.san + '.', 'system');
@@ -3777,8 +3797,13 @@
         !readyReceived || !connection || !connection.open) return;
     gameId = gameId || makeRequestId('game');
     gameStarted = true;
+    updatePreGameControls();
     gameResult = null;
-    GameClock.start();
+    if (!GameClock.start()) {
+      gameStarted = false;
+      updatePreGameControls();
+      return;
+    }
     const packet = {
       type: 'game-start',
       protocol: 4,
