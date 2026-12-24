@@ -1241,6 +1241,23 @@
     el.myBoard.addEventListener('touchmove', handleBoardTouchMove, { passive: false, capture: true });
     el.myBoard.addEventListener('touchend', handleBoardTouchEnd, { passive: false, capture: true });
     el.myBoard.addEventListener('touchcancel', handleBoardTouchCancel, { passive: false, capture: true });
+    el.myBoard.addEventListener('dragstart', function (event) {
+      event.preventDefault();
+    }, true);
+    window.addEventListener('blur', cancelActiveBoardInteractions);
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) cancelActiveBoardInteractions();
+    });
+    document.addEventListener('keydown', function (event) {
+      if (event.key !== 'Escape') return;
+      cancelActiveBoardInteractions();
+      selectedSquare = null;
+      pendingPremove = null;
+      updateHighlights();
+      if (gameStarted && !gameOver) {
+        el.boardHint.textContent = 'Selection and queued premove cancelled.';
+      }
+    });
     el.myBoard.addEventListener('pointerover', handleBoardPointerOver);
     el.myBoard.addEventListener('pointerout', handleBoardPointerOut);
     el.myBoard.addEventListener('pointerleave', clearHoverHighlights);
@@ -3168,8 +3185,10 @@
     const square = getSquareFromPoint(touch.clientX, touch.clientY) ||
       getSquareFromTarget(document.elementFromPoint(touch.clientX, touch.clientY) || event.target);
     const piece = square ? game.get(square) : null;
+    const touchCanDrag = piece && piece.color === sideCode(myColour) &&
+      (canQueuePremove() || game.moves({ square: square }).length > 0);
     const squareElement = square ? el.myBoard.querySelector('.square-' + square) : null;
-    const sourceImage = squareElement ? squareElement.querySelector('img') : null;
+    const sourceImage = squareElement && touchCanDrag ? squareElement.querySelector('img') : null;
 
     activeBoardTouch = {
       identifier: touch.identifier,
@@ -3265,6 +3284,13 @@
 
 
   function selectSquare(square) {
+    if (!square || !isBoardInteractive()) return;
+    if (isPlayersTurn() && game.moves({ square: square }).length === 0) {
+      selectedSquare = null;
+      updateHighlights();
+      showToast('That piece has no legal move in this position.');
+      return;
+    }
     selectedSquare = square;
     updateHighlights();
   }
