@@ -187,20 +187,6 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .player-code-card strong { font-family: "Fredoka", sans-serif; font-size: 1.18rem; color: var(--green-dark); letter-spacing: .02em; }
 .connect-form { margin-top: 25px; }
 .connect-form .input-row input { height: 48px; }
-.network-mode-option {
-  margin-top: 14px; padding: 13px 15px; border: 1px solid #e4eadf; border-radius: 14px;
-  background: #f5f8f1;
-}
-.network-mode-option label {
-  display: flex; align-items: flex-start; gap: 11px; margin: 0; cursor: pointer; color: var(--green-dark);
-}
-.network-mode-option input {
-  flex: 0 0 auto; width: 17px; height: 17px; margin: 2px 0 0; accent-color: var(--green);
-}
-.network-mode-copy { display: grid; gap: 4px; }
-.network-mode-copy strong { font-size: .82rem; line-height: 1.35; }
-.network-mode-copy small { color: #7e887b; font-size: .74rem; line-height: 1.45; font-weight: 400; }
-.network-mode-option > p { margin: 9px 0 0 28px; color: #858b80; font-size: .72rem; line-height: 1.5; }
 .connect-hint { display: flex; gap: 12px; margin-top: 24px; padding: 14px 15px; border-radius: 15px; background: #fbf3e1; }
 .hint-icon { display: grid; place-items: center; flex: 0 0 31px; height: 31px; border-radius: 10px; background: #f7e9bf; color: #9b8652; }
 .connect-hint p { margin: 0; color: #88816d; font-size: .8rem; line-height: 1.6; }
