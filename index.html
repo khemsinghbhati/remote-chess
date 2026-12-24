@@ -30,28 +30,12 @@
         <h1>Chess is better<br>with a <span class="heading-highlight">friend.</span></h1>
         <p class="hero-description">A cozy place for a thoughtful game, a friendly rematch, and a little bit of friendly rivalry.</p>
 
-        <form id="playerForm" class="join-card" novalidate>
-          <label for="myID">Choose your player code</label>
-          <div class="input-row">
-            <span class="input-icon" aria-hidden="true">♟</span>
-            <input
-              type="text"
-              id="myID"
-              name="playerID"
-              placeholder="e.g. sunny-knight24"
-              maxlength="24"
-              minlength="3"
-              pattern="[A-Za-z0-9]+([-_][A-Za-z0-9]+)*"
-              autocomplete="nickname"
-              autocapitalize="none"
-              spellcheck="false"
-              required
-            >
-            <button class="button button-primary" type="submit">Let's play <span aria-hidden="true">→</span></button>
-          </div>
-          <p id="idError" class="field-help" role="alert">Use 3–24 letters, numbers, hyphens or underscores.</p>
-          <p class="privacy-note"><span aria-hidden="true">✦</span> Your code is how your friend finds you. No account needed.</p>
-        </form>
+        <div class="join-card automatic-room-card">
+          <p class="automatic-code-title">No code to choose. No account to create.</p>
+          <p class="automatic-code-copy">We'll automatically assign a unique player code when your chess room opens, then save it in this browser.</p>
+          <a class="button button-primary button-full" href="connect.html">Create my chess room <span aria-hidden="true">→</span></a>
+          <p class="privacy-note"><span aria-hidden="true">✦</span> Share your generated code with a friend so they can connect to you.</p>
+        </div>
 
         <div class="hero-footnote">
           <span class="mini-avatars" aria-hidden="true"><i>♙</i><i>♘</i><i>♗</i></span>
@@ -83,37 +67,6 @@
     </footer>
   </main>
 
-  <script>
-    (function () {
-      const form = document.getElementById('playerForm');
-      const input = document.getElementById('myID');
-      const error = document.getElementById('idError');
-      const savedId = localStorage.getItem('myID');
 
-      if (savedId) input.value = savedId;
-
-      form.addEventListener('submit', function (event) {
-        event.preventDefault();
-        const playerId = input.value.trim();
-
-        if (!/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/.test(playerId)) {
-          error.classList.add('visible');
-          input.setAttribute('aria-invalid', 'true');
-          input.focus();
-          return;
-        }
-
-        error.classList.remove('visible');
-        input.removeAttribute('aria-invalid');
-        localStorage.setItem('myID', playerId);
-        window.location.href = 'connect.html';
-      });
-
-      input.addEventListener('input', function () {
-        error.classList.remove('visible');
-        input.removeAttribute('aria-invalid');
-      });
-    }());
-  </script>
 </body>
 </html>
