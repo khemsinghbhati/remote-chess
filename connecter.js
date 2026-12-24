@@ -14,6 +14,17 @@
   const el = {
     playerID: document.getElementById('playerID'),
     copyIDButton: document.getElementById('copyIDButton'),
+    timePresets: document.querySelectorAll('.preset-button[data-min]'),
+    customTimeButton: document.getElementById('customTimeButton'),
+    customTimeFields: document.getElementById('customTimeFields'),
+    customMinutes: document.getElementById('customMinutes'),
+    customIncrement: document.getElementById('customIncrement'),
+    applyCustomTime: document.getElementById('applyCustomTime'),
+    customTimeError: document.getElementById('customTimeError'),
+    selectedTimeLabel: document.getElementById('selectedTimeLabel'),
+    playerClock: document.getElementById('player-clock'),
+    opponentClock: document.getElementById('opponent-clock'),
+    soundToggleButton: document.getElementById('soundToggleButton'),
     connectPanel: document.getElementById('connectPanel'),
     connectForm: document.getElementById('connectForm'),
     toConnectID: document.getElementById('toConnectID'),
@@ -70,6 +81,10 @@
   let lastRematchId = null;
   let suppressBoardClickUntil = 0;
   let toastTimer = null;
+  let gameStarted = false;
+  let readyReceived = false;
+  let hoveredSquare = null;
+  let selectedTimeControl = { minutes: 3, increment: 2 };
 
   const sideCode = function (colour) { return colour === 'white' ? 'w' : 'b'; };
   const otherColour = function (colour) { return colour === 'white' ? 'black' : 'white'; };
@@ -77,7 +92,306 @@
     return typeof value === 'string' ? value.slice(0, maxLength || 500) : '';
   };
 
+
+  function normalizeTimeControl(value) {
+    if (!value || !Number.isInteger(value.minutes) || !Number.isInteger(value.increment)) return null;
+    if (value.minutes === 0 && value.increment === 0) return { minutes: 0, increment: 0 };
+    if (value.minutes < 1 || value.minutes > 180 || value.increment < 0 || value.increment > 60) return null;
+    return { minutes: value.minutes, increment: value.increment };
+  }
+
+  function describeTimeControl(control) {
+    if (control.minutes === 0) return 'No clock';
+    return control.minutes + (control.minutes === 1 ? ' minute' : ' minutes') +
+      ' + ' + control.increment + 's per move';
+  }
+
+  function updateTimeControlUi() {
+    if (el.selectedTimeLabel) el.selectedTimeLabel.textContent = 'Selected: ' + describeTimeControl(selectedTimeControl);
+    el.timePresets.forEach(function (button) {
+      const active = Number(button.dataset.min) === selectedTimeControl.minutes &&
+        Number(button.dataset.inc) === selectedTimeControl.increment;
+      button.classList.toggle('active', active && button !== el.customTimeButton);
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    if (el.customTimeButton) {
+      const isCustom = ![ '1:0', '3:2', '5:0', '10:0', '15:10', '0:0' ].includes(
+        selectedTimeControl.minutes + ':' + selectedTimeControl.increment
+      );
+      el.customTimeButton.classList.toggle('active', isCustom);
+      el.customTimeButton.setAttribute('aria-pressed', isCustom ? 'true' : 'false');
+    }
+    if (typeof GameClock !== 'undefined') GameClock.render();
+  }
+
+  function setTimeControl(minutes, increment) {
+    const normalized = normalizeTimeControl({ minutes: minutes, increment: increment });
+    if (!normalized || gameStarted) return false;
+    selectedTimeControl = normalized;
+    GameClock.configure(normalized);
+    updateTimeControlUi();
+    return true;
+  }
+
+  const SoundFX = (function () {
+    const root = 'https://images.chesscomfiles.com/chess-themes/sounds/_MP3_/default/';
+    const urls = {
+      move: root + 'move-self.mp3',
+      capture: root + 'capture.mp3',
+      castle: root + 'castle.mp3',
+      check: root + 'move-check.mp3',
+      gameOver: root + 'game-end.mp3',
+      chat: root + 'notify.mp3'
+    };
+    const fallbackNotes = {
+      move: [440],
+      capture: [220, 165],
+      castle: [330, 440],
+      check: [660, 880],
+      gameOver: [523, 659, 784],
+      chat: [740, 988]
+    };
+    let muted = localStorage.getItem('remoteChessMuted') === 'true';
+    let audioContext = null;
+
+    function context() {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return null;
+      if (!audioContext) audioContext = new AudioContextClass();
+      if (audioContext.state === 'suspended') {
+        audioContext.resume().catch(function () {});
+      }
+      return audioContext;
+    }
+
+    function fallbackTone(name) {
+      const ctx = context();
+      if (!ctx || ctx.state !== 'running' || muted) return;
+      const notes = fallbackNotes[name] || fallbackNotes.move;
+      notes.forEach(function (frequency, index) {
+        const oscillator = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const start = ctx.currentTime + index * 0.085;
+        oscillator.type = 'triangle';
+        oscillator.frequency.setValueAtTime(frequency, start);
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.16, start + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.17);
+        oscillator.connect(gain);
+        gain.connect(ctx.destination);
+        oscillator.start(start);
+        oscillator.stop(start + 0.18);
+      });
+    }
+
+    function play(name) {
+      if (muted || !urls[name]) return;
+      try {
+        const audio = new Audio(urls[name]);
+        audio.preload = 'auto';
+        audio.volume = 0.55;
+        const promise = audio.play();
+        if (promise && typeof promise.catch === 'function') {
+          promise.catch(function () { fallbackTone(name); });
+        }
+      } catch (error) {
+        fallbackTone(name);
+      }
+    }
+
+    function renderToggle() {
+      if (!el.soundToggleButton) return;
+      el.soundToggleButton.setAttribute('aria-pressed', muted ? 'false' : 'true');
+      el.soundToggleButton.textContent = muted ? '🔇 Sound off' : '🔊 Sound on';
+      el.soundToggleButton.title = muted ? 'Turn game sounds on' : 'Mute game sounds';
+    }
+
+    return {
+      unlock: function () {
+        if (!muted) context();
+      },
+      toggle: function () {
+        muted = !muted;
+        localStorage.setItem('remoteChessMuted', muted ? 'true' : 'false');
+        renderToggle();
+        if (!muted) context();
+        return muted;
+      },
+      renderToggle: renderToggle,
+      playMove: function (move, isCheck) {
+        if (!move) return;
+        if (isCheck) play('check');
+        else if (move.captured) play('capture');
+        else if (move.flags && (move.flags.includes('k') || move.flags.includes('q'))) play('castle');
+        else play('move');
+      },
+      playGameOver: function () { play('gameOver'); },
+      playChatNotification: function () { play('chat'); }
+    };
+  }());
+
+  const GameClock = (function () {
+    let enabled = true;
+    let baseMs = 3 * 60 * 1000;
+    let incrementMs = 2 * 1000;
+    let remaining = { w: baseMs, b: baseMs };
+    let activeColor = 'w';
+    let running = false;
+    let timerId = null;
+    let lastTick = 0;
+    let timeoutHandler = function () {};
+
+    function stopTimer() {
+      running = false;
+      if (timerId !== null) window.clearInterval(timerId);
+      timerId = null;
+    }
+
+    function formatTime(ms) {
+      const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
+      const minutes = Math.floor(totalSeconds / 60);
+      const seconds = totalSeconds % 60;
+      return String(minutes).padStart(2, '0') + ':' + String(seconds).padStart(2, '0');
+    }
+
+    function renderOne(element, side) {
+      if (!element) return;
+      element.textContent = enabled ? formatTime(remaining[side]) : 'No clock';
+      element.classList.toggle('active-turn', enabled && running && activeColor === side);
+      element.classList.toggle('low-time', enabled && remaining[side] <= 10000);
+      element.classList.toggle('disabled-clock', !enabled);
+    }
+
+    function render() {
+      const mine = sideCode(myColour);
+      const opponent = mine === 'w' ? 'b' : 'w';
+      renderOne(el.playerClock, mine);
+      renderOne(el.opponentClock, opponent);
+    }
+
+    function snapshotWithoutTick() {
+      return {
+        enabled: enabled,
+        whiteMs: Math.max(0, Math.round(remaining.w)),
+        blackMs: Math.max(0, Math.round(remaining.b)),
+        activeColor: activeColor || 'w'
+      };
+    }
+
+    function isValidState(state) {
+      return !!state && typeof state === 'object' && state.enabled === enabled &&
+        Number.isFinite(state.whiteMs) && Number.isFinite(state.blackMs) &&
+        state.whiteMs >= 0 && state.blackMs >= 0 &&
+        state.whiteMs <= baseMs + incrementMs * 600 &&
+        state.blackMs <= baseMs + incrementMs * 600 &&
+        (state.activeColor === 'w' || state.activeColor === 'b');
+    }
+
+    function tick() {
+      if (!running || !enabled || !activeColor) return;
+      const now = performance.now();
+      const elapsed = Math.max(0, now - lastTick);
+      lastTick = now;
+      remaining[activeColor] -= elapsed;
+
+      if (remaining[activeColor] <= 0) {
+        const expiredColor = activeColor;
+        remaining[expiredColor] = 0;
+        stopTimer();
+        render();
+        timeoutHandler(expiredColor);
+        return;
+      }
+      render();
+    }
+
+    function configure(control) {
+      if (running) return false;
+      enabled = control.minutes > 0;
+      baseMs = control.minutes * 60 * 1000;
+      incrementMs = control.increment * 1000;
+      reset();
+      return true;
+    }
+
+    function reset() {
+      stopTimer();
+      remaining = { w: baseMs, b: baseMs };
+      activeColor = 'w';
+      render();
+    }
+
+    function start(initialState) {
+      stopTimer();
+      if (!enabled) {
+        remaining = { w: 0, b: 0 };
+        activeColor = 'w';
+        render();
+        return true;
+      }
+      if (initialState && !isValidState(initialState)) return false;
+      remaining = initialState ?
+        { w: initialState.whiteMs, b: initialState.blackMs } :
+        { w: baseMs, b: baseMs };
+      activeColor = initialState ? initialState.activeColor : 'w';
+      running = true;
+      lastTick = performance.now();
+      timerId = window.setInterval(tick, 100);
+      render();
+      return true;
+    }
+
+    function completeMove(movedColor) {
+      if (!enabled) return snapshotWithoutTick();
+      tick();
+      if (!running || activeColor !== movedColor) return null;
+      remaining[movedColor] += incrementMs;
+      activeColor = movedColor === 'w' ? 'b' : 'w';
+      lastTick = performance.now();
+      render();
+      return snapshotWithoutTick();
+    }
+
+    function applyRemoteState(state) {
+      if (!enabled) return !!state && state.enabled === false;
+      if (!isValidState(state)) return false;
+      stopTimer();
+      remaining = { w: state.whiteMs, b: state.blackMs };
+      activeColor = state.activeColor;
+      running = true;
+      lastTick = performance.now();
+      timerId = window.setInterval(tick, 100);
+      render();
+      return true;
+    }
+
+    function snapshot() {
+      if (running) tick();
+      return snapshotWithoutTick();
+    }
+
+    return {
+      configure: configure,
+      reset: reset,
+      start: start,
+      stop: stopTimer,
+      tick: tick,
+      completeMove: completeMove,
+      applyRemoteState: applyRemoteState,
+      snapshot: snapshot,
+      render: render,
+      setTimeoutHandler: function (handler) { timeoutHandler = handler; },
+      isEnabled: function () { return enabled; },
+      isRunning: function () { return running; }
+    };
+  }());
+
+
   el.playerID.textContent = playerId;
+  GameClock.configure(selectedTimeControl);
+  updateTimeControlUi();
+  SoundFX.renderToggle();
+  GameClock.setTimeoutHandler(onClockTimeout);
 
   function setConnectionStatus(message, kind) {
     el.connectionStatus.textContent = message;
