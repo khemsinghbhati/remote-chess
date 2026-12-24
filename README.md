@@ -4,9 +4,9 @@ A little place to play chess with a friend. Remote Chess is a lightweight, brows
 
 ## Play
 
-**GitHub Pages:** https://khemsinghbhati.github.io/remote-chess/
+**GitHub Pages URL (after activation):** https://khemsinghbhati.github.io/remote-chess/
 
-The site is published from this repository using GitHub Actions and GitHub Pages.
+To publish it, enable GitHub Pages once in **Settings → Pages → Build and deployment → Source → GitHub Actions**. The workflow in this repository then deploys the site automatically whenever code is pushed to `main`.
 
 ## Features
 
