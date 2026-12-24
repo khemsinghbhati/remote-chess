@@ -1701,6 +1701,10 @@
 
   function requestRematch() {
     if (!gameOver || pendingRematchId) return;
+    rematchTimeControl = {
+      minutes: selectedTimeControl.minutes,
+      increment: selectedTimeControl.increment
+    };
     el.rematchButton.hidden = true;
     el.rematchSetupPanel.hidden = false;
     el.rematchStatus.textContent = '';
