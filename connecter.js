@@ -681,6 +681,11 @@
           timeControl: offer.timeControl,
           inviterColour: offer.inviterColour
         });
+        connectionAttemptTimer = window.setTimeout(function () {
+          if (connection === conn && pendingChallenge) {
+            failPendingConnection(conn, 'Your friend did not respond to the challenge. You can send another one.');
+          }
+        }, 60000);
       } else {
         setConnectionStatus('Connected to ' + opponentId + '. Waiting for the challenge details…', 'ready');
       }
@@ -798,6 +803,7 @@
       case 'challenge-accepted':
         if (connectionRole === 'outgoing' && pendingChallenge &&
             packet.protocol === 3 && packet.challengeId === pendingChallenge.id) {
+          clearConnectionAttemptTimer();
           myColour = pendingChallenge.inviterColour;
           selectedTimeControl = pendingChallenge.timeControl;
           pendingChallenge = null;
@@ -812,6 +818,7 @@
       case 'challenge-rejected':
         if (connectionRole === 'outgoing' && pendingChallenge &&
             packet.challengeId === pendingChallenge.id) {
+          clearConnectionAttemptTimer();
           pendingChallenge = null;
           const rejectedConnection = connection;
           connection = null;
