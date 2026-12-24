@@ -1861,6 +1861,7 @@
     gameSyncReady = false;
     pendingChallenge = null;
     incomingChallenge = null;
+    updatePreGameControls();
     el.incomingChallengePrompt.hidden = true;
     el.connectButton.disabled = false;
     try { conn.close(); } catch (error) {
@@ -2004,6 +2005,7 @@
 
       clearActiveGameSession();
       showConnectView();
+      updatePreGameControls();
       game = new Chess();
       currentPly = 0;
       gameOver = false;
@@ -2101,6 +2103,7 @@
       stopResumeRetryLoop();
       pendingChallenge = null;
       incomingChallenge = null;
+      updatePreGameControls();
       el.incomingChallengePrompt.hidden = true;
       el.connectButton.disabled = false;
 
@@ -2637,6 +2640,10 @@
     }
 
     const terminal = getTerminalResult();
+    if (terminal) {
+      storageRemove(GAME_SESSION_STORAGE_KEY);
+      savedGameSession = null;
+    }
     const remoteClock = packet.clockState;
     if (GameClock.isEnabled()) {
       const clockValid = GameClock.canApplyRemoteState(remoteClock) &&
@@ -3513,6 +3520,10 @@
       return null;
     }
     const terminal = getTerminalResult();
+    if (terminal) {
+      storageRemove(GAME_SESSION_STORAGE_KEY);
+      savedGameSession = null;
+    }
     currentPly += 1;
     pendingPremove = null;
     lastMove = { from: move.from, to: move.to };
@@ -3906,6 +3917,7 @@
     const declinedConnection = connection;
     sendPacket({ type: 'challenge-rejected', challengeId: challenge.id });
     incomingChallenge = null;
+    updatePreGameControls();
     updatePreGameControls();
     connection = null;
     connectionRole = null;
