@@ -711,9 +711,7 @@
       history: game.history(),
       currentPly: currentPly,
       clockState: clockState,
-      clockCapturedAt: Date.now(),
-      resultWinner: gameResult ? gameResult.winner : null,
-      resultMessage: gameResult ? gameResult.message : ''
+      clockCapturedAt: Date.now()
     };
   }
 
@@ -777,10 +775,6 @@
       game: replacement,
       timeControl: control,
       pendingMoves: pending,
-      wasGameOver: snapshot.gameOver,
-      resultWinner: ['white', 'black', 'draw'].includes(snapshot.resultWinner) ?
-        snapshot.resultWinner : 'draw',
-      resultMessage: safeText(snapshot.resultMessage, 300)
     };
   }
 
@@ -975,7 +969,6 @@
   function applyRemoteGameSnapshot(snapshot, senderColour) {
     const validated = validateGameSnapshot(snapshot, playerId);
     if (!validated || snapshot.gameId !== gameId) return 'invalid';
-    if (gameOver && !snapshot.gameOver) return 'conflict';
     const localHistory = game.history();
     const remoteHistory = snapshot.history;
     const remoteIsNewer = remoteHistory.length > localHistory.length &&
@@ -1034,15 +1027,9 @@
       if (!GameClock.applyRemoteState(remoteClock)) return 'invalid';
     }
 
-    if (snapshot.gameOver && !gameOver) {
-      gameStarted = false;
-      finishGame(validated.resultWinner,
-        validated.resultMessage || 'The saved game has ended.');
-    } else {
-      setBoardPosition(game.fen());
-      updateHighlights();
-      updateGameUi();
-    }
+    setBoardPosition(game.fen());
+    updateHighlights();
+    updateGameUi();
     persistGameSession();
     return shouldAdoptRemote ? 'remote-newer' : (localIsNewer ? 'local-newer' : 'same');
   }
