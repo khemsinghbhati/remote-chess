@@ -1089,6 +1089,7 @@
     el.myBoard.addEventListener('pointermove', handleBoardLeftPointerMove, true);
     el.myBoard.addEventListener('pointerup', handleBoardLeftPointerUp, true);
     el.myBoard.addEventListener('pointercancel', handleBoardLeftPointerCancel, true);
+    el.myBoard.addEventListener('lostpointercapture', handleBoardLeftPointerCancel, true);
 
     window.requestAnimationFrame(function () {
       if (board) board.resize();
@@ -2721,6 +2722,7 @@
         if (targetPiece && targetPiece.color === sideCode(myColour)) {
           selectSquare(destination);
         } else {
+          selectedSquare = null;
           submitBoardMove(gesture.square, destination, false);
         }
       } else if (destination === gesture.square && distance <= 7) {
