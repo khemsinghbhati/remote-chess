@@ -1137,19 +1137,30 @@
       return true;
     }
 
-    setConnectionStatus(
-      'Your saved position is restored. Reconnecting with ' + opponentId + '…',
-      'ready'
-    );
-    el.boardHint.textContent = 'Your saved game is safe. Reconnecting to continue…';
+    if (playerId > opponentId) {
+      el.abandonSavedGameButton.hidden = false;
+      setConnectionStatus('Your saved game is restored. Waiting for your friend to reconnect…', 'ready');
+      el.boardHint.textContent = 'Waiting for your friend to reconnect. You can leave this saved game at any time.';
+    } else {
+      setConnectionStatus(
+        'Your saved position is restored. Reconnecting with ' + opponentId + '…',
+        'ready'
+      );
+      el.boardHint.textContent = 'Your saved game is safe. Reconnecting to continue…';
+    }
     startSessionPersistence();
     startMoveRetryLoop();
     return true;
   }
 
   function scheduleAutomaticResume(delay) {
-    if (!gameId || !gameStarted || gameOver || !opponentId || playerId > opponentId) return;
+    if (!gameId || !gameStarted || gameOver || !opponentId) return;
     if (automaticReconnectTimer !== null) window.clearTimeout(automaticReconnectTimer);
+    if (playerId > opponentId) {
+      el.abandonSavedGameButton.hidden = false;
+      el.boardHint.textContent = 'Waiting for your friend to reconnect. You can leave this saved game at any time.';
+      return;
+    }
     if (automaticReconnectAttempts >= MAX_AUTOMATIC_RECONNECT_ATTEMPTS) {
       el.abandonSavedGameButton.hidden = false;
       el.boardHint.textContent = 'Automatic reconnection paused. You can keep this saved game or leave it.';
@@ -4501,7 +4512,9 @@
             if (!connection || !connection.open) connectToOpponent(savedGameSession.opponentId);
           }, 350);
         } else {
+          el.abandonSavedGameButton.hidden = false;
           setConnectionStatus('Your saved game is restored. Waiting for your friend to reconnect…', 'ready');
+          el.boardHint.textContent = 'Waiting for your friend to reconnect. You can leave this saved game at any time.';
         }
       } else {
         setConnectionStatus('Your room is ready. Game traffic connects directly to the other browser.', 'ready');
