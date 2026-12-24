@@ -1123,15 +1123,24 @@
   function scheduleAutomaticResume(delay) {
     if (!gameId || !gameStarted || gameOver || !opponentId || playerId > opponentId) return;
     if (automaticReconnectTimer !== null) window.clearTimeout(automaticReconnectTimer);
+    if (automaticReconnectAttempts >= MAX_AUTOMATIC_RECONNECT_ATTEMPTS) {
+      el.abandonSavedGameButton.hidden = false;
+      el.boardHint.textContent = 'Automatic reconnection paused. You can keep this saved game or leave it.';
+      setConnectionStatus('Could not reconnect automatically. Your unfinished game is still saved.', 'error');
+      return;
+    }
+    const wait = Number.isFinite(delay) ? delay :
+      Math.min(1200 * Math.pow(2, automaticReconnectAttempts), 20000);
     automaticReconnectTimer = window.setTimeout(function () {
       automaticReconnectTimer = null;
       if (connection && connection.open) return;
+      automaticReconnectAttempts += 1;
       if (!peer || !peer.open) {
-        scheduleAutomaticResume(3000);
+        scheduleAutomaticResume();
         return;
       }
       connectToOpponent(opponentId);
-    }, Number.isFinite(delay) ? delay : 1200);
+    }, wait);
   }
 
   function enqueueReliableMove(packet, persist) {
@@ -1565,7 +1574,8 @@
     if (payload.type !== 'data' || (payload.label && payload.label !== nativeDataChannelLabel) ||
         typeof payload.connectionId !== 'string' ||
         !/^rcnative-[a-f0-9]{24}$/.test(payload.connectionId)) return;
-    if (opponentId && opponentId !== remoteId) return;
+    if (opponentId && opponentId !== remoteId &&
+        (connection || (gameId && gameStarted && !gameOver))) return;
 
     if (message.type === 'OFFER') {
       if (!payload.sdp || typeof payload.sdp.sdp !== 'string') return;
@@ -1706,21 +1716,19 @@
     incomingChallenge = null;
     el.incomingChallengePrompt.hidden = true;
     el.connectButton.disabled = false;
-    try {
-      conn.close();
-    } catch (error) {
+    try { conn.close(); } catch (error) {
       console.warn('Could not close the failed connection cleanly:', error);
     }
     setConnectionStatus(message, 'error');
     showToast('Connection failed. You can try again.', 'error');
     if (gameId && gameStarted && !gameOver) {
       persistGameSession();
-      el.connectPanel.hidden = true;
+      showGameView();
       el.toConnectID.value = opponentId;
       scheduleAutomaticResume(5000);
-    } else if (!gameOver) {
-      el.connectPanel.hidden = false;
-      el.gameShell.hidden = true;
+    } else {
+      showConnectView();
+      if (gameOver) opponentId = '';
     }
     updateControlAvailability();
   }
@@ -1826,13 +1834,15 @@
     conn.on('open', function () {
       if (connection !== conn) return;
       didOpen = true;
+      automaticReconnectAttempts = 0;
+      el.abandonSavedGameButton.hidden = true;
       clearConnectionAttemptTimer();
       clearNativeFallbackWaitTimer();
       nativeFallbackPending = null;
       if (gameId && savedGameSession && savedGameSession.opponentId === opponentId) {
         gameSyncReady = false;
-        setConnectedUi();
-        el.connectPanel.hidden = true;
+        setConnectedUi(true);
+        showGameView();
         setConnectionStatus('Reconnected. Synchronising the saved board and clocks…', 'ready');
         startResumeRetryLoop();
         if (!gameStarted && !gameOver && lastRematchId) {
@@ -1846,6 +1856,7 @@
       }
 
       clearActiveGameSession();
+      showConnectView();
       game = new Chess();
       currentPly = 0;
       gameOver = false;
@@ -1926,6 +1937,7 @@
         transportRecoveryTimer = null;
       }
       if (connection !== conn) return;
+      cancelActiveBoardInteractions();
       if (!didOpen && !conn.isNativeFallback) {
         startNativeFallbackFromConnection(conn, 'PeerJS data connection closed before opening');
         return;
@@ -1939,19 +1951,18 @@
       incomingChallenge = null;
       el.incomingChallengePrompt.hidden = true;
       el.connectButton.disabled = false;
+
       if (gameId && gameStarted && !gameOver) {
         persistGameSession();
-        el.connectPanel.hidden = true;
-        el.gameShell.hidden = false;
+        showGameView();
         el.toConnectID.value = opponentId;
       } else if (gameOver && gameId) {
-        // Keep the finished board and result visible after the peer disconnects.
-        el.connectPanel.hidden = true;
-        el.gameShell.hidden = false;
+        showGameView();
       } else {
-        el.connectPanel.hidden = false;
-        el.gameShell.hidden = true;
+        showConnectView();
+        opponentId = '';
       }
+
       if (!didOpen) {
         setConnectionStatus('The connection closed before the game could start. Check the player code and network, then try again.', 'error');
       } else {
@@ -1962,10 +1973,13 @@
           'Connection lost — your position is saved. Reconnecting…' :
           'Connection lost — the board is paused.';
       }
-      if (gameId && gameStarted && !gameOver) scheduleAutomaticResume(1200);
+      if (gameId && gameStarted && !gameOver) scheduleAutomaticResume();
       else {
         stopResumeRetryLoop();
-        if (gameOver) { stopMoveRetryLoop(); pendingMovePackets = []; }
+        if (gameOver) {
+          stopMoveRetryLoop();
+          pendingMovePackets = [];
+        }
       }
       updateControlAvailability();
       addChatMessage('Remote Chess', 'The other player has disconnected.', 'system');
@@ -2174,10 +2188,15 @@
         break;
 
       case 'resume-rejected':
-        setConnectionStatus(
-          'The other browser has a different saved game. Reconnect using the same match on both devices.',
-          'error'
-        );
+        if (packet.gameId === gameId && packet.reason === 'game-ended' &&
+            ['white', 'black', 'draw'].includes(packet.winner)) {
+          finishGame(packet.winner, safeText(packet.message, 300) || 'This game has already ended.', false);
+        } else {
+          setConnectionStatus(
+            'The other browser has a different saved game. Reconnect using the same match on both devices.',
+            'error'
+          );
+        }
         break;
 
       case 'chat': {
