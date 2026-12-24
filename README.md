@@ -16,7 +16,8 @@ To publish it, enable GitHub Pages once in **Settings → Pages → Build and de
 - Automatic PeerJS/WebRTC connections with an independent native WebRTC fallback.
 - Legal chess moves powered by Chess.js.
 - Drag-and-drop on desktop and touch screens, with tap-to-select and tap-to-move retained on mobile.
-- Pawn promotion, check highlighting, checkmate and draw detection.
+- Premoves: queue a move during the opponent's turn; it is played automatically when it becomes legal on your turn.
+- Clear checked-king square highlighting, checkmate and draw detection.
 - In-game chat, draw offers, resignation, and rematches with fresh time-control and colour choices.
 - Chess.com-style move history panel, automatic last-move highlighting, and an over-board game-over/rematch overlay with animated action feedback and ping sounds.
 - Mobile game controls directly below the board, with the move list and chat following them.
@@ -41,11 +42,11 @@ Each browser maintains its own Chess.js game state. The original PeerJS data con
 
 ## Game recovery and reliable moves
 
-Each browser saves its active game in its own local storage: the game ID, full move history and position, player colour, time control, clock snapshot, and any move that has not yet been acknowledged. A page reload restores the board immediately. When the connection returns, one player automatically initiates a reconnect and both browsers exchange snapshots to reconcile the move history and clocks.
+Recovery is deliberately limited to a game that has actually started and has not ended. During that game, each browser stores its own game ID, move history and position, player colour, time control, clock snapshot, and any move that has not yet been acknowledged. A page reload restores the active board. When the connection returns, one player automatically initiates a reconnect and both browsers exchange snapshots to reconcile the move history and clocks.
 
 Moves are assigned a game ID and move number. The receiver applies a move once, saves the updated position, and then acknowledges it. Until that acknowledgement arrives, the sender retries the move. A repeated move is recognised from the stored history and acknowledged again rather than applied twice. This also lets a missed move be recovered after a connection drop or reload.
 
-Recovery is browser-local, not cloud backup: each device must retain its site storage and its automatically assigned player code. Clearing site data, changing browsers/devices, or losing both local copies can still remove the saved match. The clocks continue to account for elapsed time while a page is closed; reloading does not pause a timed game.
+As soon as a game ends, its recovery snapshot and reconnect timers are cleared. No pre-game challenge or finished result is persisted, and opening a room does not automatically reconnect to a previous opponent. Rematches are negotiated on the existing live connection. Recovery is browser-local, not cloud backup: each device must retain its site storage and its automatically assigned player code. Clearing site data or changing browsers/devices can remove an active saved match. The clocks continue to account for elapsed time while an active game page is closed; reloading does not pause a timed game.
 
 ## Direct peer-to-peer networking
 
