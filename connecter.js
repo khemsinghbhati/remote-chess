@@ -792,6 +792,7 @@
     game = validated.game;
     gameId = snapshot.gameId;
     lastRematchId = gameId.indexOf('rematch-') === 0 ? gameId.slice(8) : null;
+    activeMatchToken = lastRematchId;
     opponentId = perspective === 'remote' ?
       ((connection && connection.peer) || opponentId) : snapshot.opponentId;
     myColour = perspective === 'remote' ? otherColour(snapshot.myColour) : snapshot.myColour;
@@ -943,7 +944,7 @@
       });
     }
     if (!gameStarted && !gameOver && lastRematchId) {
-      sendPacket({ type: 'rematch-ready', protocol: 3, requestId: lastRematchId });
+      sendPacket({ type: 'rematch-ready', protocol: 3, gameId: gameId, requestId: lastRematchId });
     }
     gameSyncReady = true;
     stopResumeRetryLoop();
@@ -1686,7 +1687,7 @@
         setConnectionStatus('Reconnected. Synchronising the saved board and clocks…', 'ready');
         startResumeRetryLoop();
         if (!gameStarted && !gameOver && lastRematchId) {
-          sendPacket({ type: 'rematch-ready', protocol: 3, requestId: lastRematchId });
+          sendPacket({ type: 'rematch-ready', protocol: 3, gameId: gameId, requestId: lastRematchId });
         }
         flushPendingMovePackets();
         startMoveRetryLoop();
