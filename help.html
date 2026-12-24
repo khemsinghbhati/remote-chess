@@ -50,6 +50,14 @@
         <div><h2>Check browser permissions and updates</h2><p>Update your browser and make sure it is allowed to access the internet. Your browser may show a network or security warning that explains the issue.</p></div>
       </div>
 
+      <div class="help-item">
+        <span class="help-number">5</span>
+        <div><h2>When both devices are on the same Wi-Fi</h2><p>Both devices still need internet access for the PeerJS signaling handshake. A guest Wi-Fi network may isolate devices from one another; try the main Wi-Fi network. If the router blocks device-to-device traffic, the site needs its TURN relay configured by the site owner.</p></div>
+      </div>
+      <div class="help-item">
+        <span class="help-number">6</span>
+        <div><h2>Retry after a failed connection</h2><p>Remote Chess now reports whether it is checking the network route and automatically re-enables Connect after a failed attempt. If it still fails, note the exact error shown and check the browser console for PeerJS or ICE errors.</p></div>
+      </div>
       <div class="help-note"><strong>A small safety reminder:</strong> You should not need to turn off your firewall or other security protections to play. Avoid disabling them, especially on public Wi-Fi.</div>
       <a class="button button-primary help-back" href="index.html">Back to the home page <span aria-hidden="true">→</span></a>
     </section>
