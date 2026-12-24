@@ -53,7 +53,7 @@ jobs:
           };
           fs.writeFileSync(
             'turn-config.js',
-            'window.REMOTE_CHESS_TURN_CONFIG = ' + JSON.stringify(config) + ';\\n'
+            'window.REMOTE_CHESS_TURN_CONFIG = ' + JSON.stringify(config) + '\n'
           );
           if (config.appName && config.apiKey) {
             console.log('Metered TURN configuration included in the GitHub Pages artifact.');
