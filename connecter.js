@@ -3178,10 +3178,10 @@
     if (destination && destination !== gesture.square) {
       const target = el.myBoard.querySelector('.square-' + destination);
       const targetPiece = game.get(destination);
-      if (target) target.classList.add(
-        targetPiece && targetPiece.color !== sideCode(myColour) ?
-          'square-hover-capture' : 'square-hover-target'
-      );
+      if (target && !targetPiece) target.classList.add('square-hover-target');
+      else if (target && targetPiece.color !== sideCode(myColour)) {
+        target.classList.add('square-hover-capture');
+      }
     }
   }
 
@@ -3215,8 +3215,10 @@
           selectedSquare = null;
           submitBoardMove(gesture.square, destination, true);
         }
-      } else if (destination === gesture.square && distance <= 7) {
+      } else if (destination === gesture.square && distance < BOARD_DRAG_THRESHOLD) {
         processSquareTap(gesture.square);
+      } else {
+        selectedSquare = null;
       }
       // Always render the authoritative Chess.js position. This also cleans
       // up invalid moves (including moves that fail to answer check) and
@@ -3275,11 +3277,10 @@
     if (destination && destination !== gesture.square) {
       const destinationElement = el.myBoard.querySelector('.square-' + destination);
       const targetPiece = game.get(destination);
-      if (destinationElement) {
-        destinationElement.classList.add(
-          targetPiece && targetPiece.color !== sideCode(myColour) ?
-            'square-hover-capture' : 'square-hover-target'
-        );
+      if (destinationElement && !targetPiece) {
+        destinationElement.classList.add('square-hover-target');
+      } else if (destinationElement && targetPiece.color !== sideCode(myColour)) {
+        destinationElement.classList.add('square-hover-capture');
       }
     }
   }
@@ -3461,6 +3462,8 @@
         }
       } else if (destination === gesture.square && distance < BOARD_DRAG_THRESHOLD) {
         processSquareTap(gesture.square);
+      } else {
+        selectedSquare = null;
       }
 
       setBoardPosition(game.fen());
