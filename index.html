@@ -33,6 +33,14 @@
         <div class="join-card automatic-room-card">
           <p class="automatic-code-title">No code to choose. No account to create.</p>
           <p class="automatic-code-copy">We'll automatically assign a unique player code when your chess room opens, then save it in this browser.</p>
+          <div class="player-code-card fresh-room-code-card" id="freshRoomCodeCard" hidden aria-live="polite">
+            <div>
+              <span class="small-label">YOUR NEW PLAYER CODE</span>
+              <strong id="freshRoomCode"></strong>
+              <p class="fresh-room-code-help">Your previous room has been reset. This new code will be used when you open your chess room.</p>
+            </div>
+            <button class="button button-soft button-small" id="copyFreshRoomCodeButton" type="button">Copy code</button>
+          </div>
           <a class="button button-primary button-full" href="connect.html">Create my chess room <span aria-hidden="true">→</span></a>
           <p class="privacy-note"><span aria-hidden="true">✦</span> Share your generated code with a friend so they can connect to you.</p>
         </div>
@@ -67,6 +75,35 @@
     </footer>
   </main>
 
+  <script>
+    (function () {
+      var card = document.getElementById('freshRoomCodeCard');
+      var codeElement = document.getElementById('freshRoomCode');
+      var copyButton = document.getElementById('copyFreshRoomCodeButton');
+      var freshCode = '';
 
+      try {
+        freshCode = window.localStorage.getItem('remoteChessFreshRoomCode') || '';
+      } catch (error) {
+        return;
+      }
+
+      if (!/^[A-Za-z0-9]{1,12}$/.test(freshCode)) return;
+      codeElement.textContent = freshCode;
+      card.hidden = false;
+
+      copyButton.addEventListener('click', function () {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(freshCode).then(function () {
+            copyButton.textContent = 'Copied';
+          }).catch(function () {
+            copyButton.textContent = 'Select the code above';
+          });
+        } else {
+          copyButton.textContent = 'Select the code above';
+        }
+      });
+    }());
+  </script>
 </body>
 </html>
