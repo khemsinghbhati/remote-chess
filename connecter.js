@@ -40,6 +40,10 @@
     connectionPill: document.getElementById('connectionPill'),
     connectionPillText: document.getElementById('connectionPillText'),
     gameShell: document.getElementById('gameShell'),
+    gameLayout: document.querySelector('.game-layout'),
+    boardGameOverlay: document.getElementById('boardGameOverlay'),
+    moveList: document.getElementById('moveList'),
+    moveTotal: document.getElementById('moveTotal'),
     myBoard: document.getElementById('myBoard'),
     opponentLabel: document.getElementById('opponentLabel'),
     opponentColour: document.getElementById('opponentColour'),
@@ -203,7 +207,8 @@
       castle: root + 'castle.mp3',
       check: root + 'move-check.mp3',
       gameOver: root + 'game-end.mp3',
-      chat: root + 'notify.mp3'
+      chat: root + 'notify.mp3',
+      ping: root + 'notify.mp3'
     };
     const fallbackNotes = {
       move: [440],
@@ -211,7 +216,8 @@
       castle: [330, 440],
       check: [660, 880],
       gameOver: [523, 659, 784],
-      chat: [740, 988]
+      chat: [740, 988],
+      ping: [880, 1175]
     };
     let muted = localStorage.getItem('remoteChessMuted') === 'true';
     let audioContext = null;
@@ -288,9 +294,26 @@
         else play('move');
       },
       playGameOver: function () { play('gameOver'); },
-      playChatNotification: function () { play('chat'); }
+      playChatNotification: function () { play('chat'); },
+      playPing: function () { fallbackTone('ping'); }
     };
   }());
+
+  function bounceElement(element) {
+    if (!element) return;
+    element.classList.remove('action-bounce');
+    // Restart the keyframe even when the same control is triggered repeatedly.
+    void element.offsetWidth;
+    element.classList.add('action-bounce');
+    window.setTimeout(function () {
+      element.classList.remove('action-bounce');
+    }, 750);
+  }
+
+  function pingAndBounce(element) {
+    SoundFX.playPing();
+    bounceElement(element);
+  }
 
   const GameClock = (function () {
     let enabled = true;
@@ -674,6 +697,7 @@
         };
         pendingChallenge = offer;
         setConnectionStatus('Challenge sent to ' + opponentId + '. Waiting for acceptance…', 'ready');
+        bounceElement(el.connectButton);
         sendPacket({
           type: 'challenge',
           protocol: 3,
@@ -796,6 +820,7 @@
           'Time control: ' + describeTimeControl(control) + '. You will play ' +
           otherColour(packet.inviterColour) + '.';
         el.incomingChallengePrompt.hidden = false;
+        pingAndBounce(el.incomingChallengePrompt);
         setConnectionStatus('Your friend has sent a chess challenge. Accept or decline it.', 'ready');
         break;
       }
@@ -810,6 +835,7 @@
           GameClock.configure(selectedTimeControl);
           updateTimeControlUi();
           setConnectedUi();
+          pingAndBounce(el.turnCard);
           sendPacket({ type: 'ready', protocol: 3 });
           if (readyReceived && myColour === 'white') startAuthoritativeGame();
         }
@@ -825,6 +851,7 @@
           connectionRole = null;
           el.connectButton.disabled = false;
           setConnectionStatus('Your friend declined the challenge.', 'error');
+          pingAndBounce(el.connectButton);
           if (rejectedConnection) rejectedConnection.close();
         }
         break;
@@ -876,6 +903,7 @@
         if (!gameOver) {
           incomingDrawOffer = true;
           el.drawPrompt.hidden = false;
+          pingAndBounce(el.drawPrompt);
           showToast('Your friend offered a draw.');
           addChatMessage('Remote Chess', 'Your friend offered a draw.', 'system');
         }
@@ -888,6 +916,7 @@
       case 'draw-decline':
         drawOfferSent = false;
         el.drawButton.disabled = gameOver;
+        pingAndBounce(el.drawButton);
         addChatMessage('Remote Chess', 'Your draw offer was declined.', 'system');
         showToast('Your friend wants to keep playing.');
         break;
@@ -909,7 +938,10 @@
           el.rematchDetails.textContent =
             'Time control: ' + describeTimeControl(control) + '. You will play ' +
             otherColour(packet.requesterColour) + '.';
+          el.gameOverCard.hidden = true;
+          el.boardGameOverlay.hidden = false;
           el.rematchPrompt.hidden = false;
+          pingAndBounce(el.rematchPrompt);
           addChatMessage('Remote Chess', 'Your friend would like a rematch.', 'system');
         }
         break;
@@ -920,6 +952,7 @@
           const config = pendingRematchConfig;
           pendingRematchConfig = null;
           startRematch(packet.requestId, config.requesterColour, config.timeControl);
+          pingAndBounce(el.turnCard);
         }
         break;
 
@@ -931,6 +964,7 @@
           el.rematchButton.hidden = false;
           el.rematchSetupPanel.hidden = true;
           el.rematchStatus.textContent = 'Your friend declined this time.';
+          pingAndBounce(el.gameOverCard);
           addChatMessage('Remote Chess', 'Your friend declined the rematch.', 'system');
         }
         break;
@@ -1525,15 +1559,57 @@
     }
   }
 
+  function renderMoveList() {
+    if (!el.moveList || !el.moveTotal) return;
+    const history = game.history();
+    el.moveTotal.textContent = Math.ceil(history.length / 2) + (Math.ceil(history.length / 2) === 1 ? ' move' : ' moves');
+    el.moveList.replaceChildren();
+
+    if (history.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'move-list-empty';
+      empty.textContent = 'Moves will appear here.';
+      el.moveList.appendChild(empty);
+      return;
+    }
+
+    for (let index = 0; index < history.length; index += 2) {
+      const row = document.createElement('div');
+      row.className = 'move-row';
+
+      const number = document.createElement('span');
+      number.className = 'move-number';
+      number.textContent = String(Math.floor(index / 2) + 1) + '.';
+      row.appendChild(number);
+
+      const whiteMove = document.createElement('span');
+      whiteMove.className = 'move-cell' + (index === history.length - 1 ? ' last-move' : '');
+      whiteMove.textContent = history[index];
+      row.appendChild(whiteMove);
+
+      const blackMove = document.createElement('span');
+      blackMove.className = 'move-cell' + (index + 1 === history.length - 1 ? ' last-move' : '') +
+        (typeof history[index + 1] === 'undefined' ? ' empty' : '');
+      blackMove.textContent = history[index + 1] || ' ';
+      row.appendChild(blackMove);
+      el.moveList.appendChild(row);
+    }
+
+    window.requestAnimationFrame(function () {
+      el.moveList.scrollTop = el.moveList.scrollHeight;
+    });
+  }
+
   function updateGameUi() {
+    renderMoveList();
+    const moveNumber = Math.floor(currentPly / 2) + 1;
+    el.moveCount.textContent = 'Move ' + moveNumber;
+
     if (gameOver) {
       updateControlAvailability();
       GameClock.render();
       return;
     }
-
-    const moveNumber = Math.floor(currentPly / 2) + 1;
-    el.moveCount.textContent = 'Move ' + moveNumber;
     if (!gameStarted) {
       el.turnStatus.textContent = 'Preparing game…';
       el.turnCard.classList.remove('your-turn');
@@ -1585,7 +1661,9 @@
     clearHoverHighlights();
     el.drawPrompt.hidden = true;
     el.rematchPrompt.hidden = true;
+    el.gameLayout.classList.add('game-over');
     el.gameOverCard.hidden = false;
+    el.boardGameOverlay.hidden = false;
     el.gameOverTitle.textContent = winner === 'draw' ? 'A friendly draw!' : (winner === myColour ? 'You did it!' : 'Good game!');
     el.gameOverMessage.textContent = message;
     el.turnStatus.textContent = 'Game over';
@@ -1593,6 +1671,8 @@
     el.boardHint.textContent = 'That was a good game. Fancy another?';
     el.rematchButton.disabled = false;
     el.rematchStatus.textContent = '';
+    pingAndBounce(el.gameOverCard);
+    renderMoveList();
     updateControlAvailability();
     updateHighlights();
     addChatMessage('Remote Chess', message, 'system');
@@ -1689,6 +1769,7 @@
       protocol: 3,
       challengeId: challenge.id
     })) return;
+    bounceElement(el.turnCard);
     sendPacket({ type: 'ready', protocol: 3 });
   }
 
@@ -1703,11 +1784,13 @@
     el.incomingChallengePrompt.hidden = true;
     el.connectButton.disabled = false;
     setConnectionStatus('You declined the challenge.', 'error');
+    bounceElement(el.connectButton);
     declinedConnection.close();
   }
 
   function requestRematch() {
     if (!gameOver || pendingRematchId) return;
+    bounceElement(el.rematchSetupPanel);
     rematchTimeControl = {
       minutes: selectedTimeControl.minutes,
       increment: selectedTimeControl.increment
@@ -1722,6 +1805,7 @@
     if (pendingRematchId) return;
     el.rematchSetupPanel.hidden = true;
     el.rematchButton.hidden = false;
+    bounceElement(el.rematchButton);
   }
 
   function sendRematchRequest() {
@@ -1743,6 +1827,7 @@
       el.rematchSetupPanel.hidden = true;
       el.rematchButton.disabled = true;
       el.rematchStatus.textContent = 'Waiting for your friend…';
+      bounceElement(el.rematchStatus);
       addChatMessage('Remote Chess', 'You asked for a rematch.', 'system');
     } else {
       pendingRematchId = null;
@@ -1760,6 +1845,7 @@
     incomingRematchConfig = null;
     el.rematchPrompt.hidden = true;
     startRematch(requestId, otherColour(config.requesterColour), config.timeControl);
+    bounceElement(el.turnCard);
   }
 
   function declineRematch() {
@@ -1768,6 +1854,8 @@
     incomingRematchId = null;
     incomingRematchConfig = null;
     el.rematchPrompt.hidden = true;
+    el.gameOverCard.hidden = false;
+    bounceElement(el.gameOverCard);
     sendPacket({ type: 'rematch-decline', requestId: requestId });
     addChatMessage('Remote Chess', 'You declined the rematch.', 'system');
   }
@@ -1794,10 +1882,12 @@
     drawOfferSent = false;
     incomingDrawOffer = false;
     promotionChoice = 'q';
+    el.gameLayout.classList.remove('game-over');
     el.gameOverCard.hidden = true;
     el.drawPrompt.hidden = true;
     el.rematchPrompt.hidden = true;
     el.rematchSetupPanel.hidden = true;
+    el.boardGameOverlay.hidden = true;
     el.rematchButton.hidden = false;
     el.rematchButton.disabled = false;
     el.promotionPanel.hidden = false;
@@ -1933,6 +2023,13 @@
   el.cancelRematchSetupButton.addEventListener('click', cancelRematchSetup);
   el.acceptChallengeButton.addEventListener('click', acceptIncomingChallenge);
   el.declineChallengeButton.addEventListener('click', declineIncomingChallenge);
+
+  document.addEventListener('click', function (event) {
+    const actionButton = event.target && typeof event.target.closest === 'function' ?
+      event.target.closest('.action-feedback') : null;
+    if (!actionButton || actionButton.disabled) return;
+    pingAndBounce(actionButton);
+  });
 
   el.chatForm.addEventListener('submit', function (event) {
     event.preventDefault();
