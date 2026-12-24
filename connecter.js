@@ -244,9 +244,18 @@
     if (typeof GameClock !== 'undefined') GameClock.render();
   }
 
+  function updatePreGameControls() {
+    const locked = !!(pendingChallenge || incomingChallenge);
+    el.timePresets.forEach(function (button) { button.disabled = locked; });
+    el.customTimeButton.disabled = locked;
+    el.preferredColour.disabled = locked;
+    el.toConnectID.disabled = locked;
+    if (locked) el.customTimeFields.hidden = true;
+  }
+
   function setTimeControl(minutes, increment) {
     const normalized = normalizeTimeControl({ minutes: minutes, increment: increment });
-    if (!normalized || gameStarted) return false;
+    if (!normalized || gameStarted || pendingChallenge || incomingChallenge) return false;
     selectedTimeControl = normalized;
     GameClock.configure(normalized);
     updateTimeControlUi();
@@ -2101,6 +2110,8 @@
           selectedTimeControl = pendingChallenge.timeControl;
           activeMatchToken = pendingChallenge.id;
           pendingChallenge = null;
+          updatePreGameControls();
+          GameClock.stop();
           GameClock.configure(selectedTimeControl);
           updateTimeControlUi();
           setConnectedUi(true);
@@ -2118,6 +2129,7 @@
             packet.challengeId === pendingChallenge.id) {
           clearConnectionAttemptTimer();
           pendingChallenge = null;
+          updatePreGameControls();
           const rejectedConnection = connection;
           connection = null;
           connectionRole = null;
@@ -2231,6 +2243,13 @@
 
       case 'draw-offer':
         if (gameStarted && !gameOver && packet.gameId === gameId && !incomingDrawOffer) {
+          if (drawOfferSent) {
+            // Simultaneous offers are mutual agreement; both sides will accept.
+            if (sendPacket({ type: 'draw-accept', gameId: gameId })) {
+              finishGame('draw', 'You both offered a draw. Good game!');
+              break;
+            }
+          }
           incomingDrawOffer = true;
           el.drawPrompt.hidden = false;
           pingAndBounce(el.drawPrompt);
@@ -2408,6 +2427,10 @@
     currentPly += 1;
     gameSyncReady = true;
     stopResumeRetryLoop();
+    if (drawOfferSent) {
+      drawOfferSent = false;
+      updateControlAvailability();
+    }
     pendingMovePackets = pendingMovePackets.filter(function (pending) {
       return pending.ply >= packet.ply;
     });
@@ -3414,6 +3437,9 @@
 
   function updateControlAvailability() {
     const connected = !!connection && connection.open;
+    el.promotionPanel.querySelectorAll('[data-promotion]').forEach(function (button) {
+      button.disabled = !isBoardInteractive();
+    });
     el.drawButton.disabled = !connected || !gameStarted || gameOver || drawOfferSent;
     el.resignButton.disabled = !connected || !gameStarted || gameOver;
     const chatUnavailable = !connected || (!gameStarted && !gameOver);
@@ -3551,9 +3577,10 @@
   }
 
   function acceptDraw() {
-    if (!incomingDrawOffer || gameOver) return;
+    if (!incomingDrawOffer || !gameStarted || gameOver ||
+        !connection || !connection.open) return;
+    if (!sendPacket({ type: 'draw-accept', gameId: gameId })) return;
     incomingDrawOffer = false;
-    sendPacket({ type: 'draw-accept', gameId: gameId });
     finishGame('draw', 'Draw agreed. Good game!');
   }
 
@@ -3566,9 +3593,11 @@
   }
 
   function resign() {
-    if (gameOver || !connection || !connection.open) return;
+    if (!gameStarted || gameOver || !connection || !connection.open) return;
     if (!window.confirm('Resign this game? Your friend will win.')) return;
-    sendPacket({ type: 'resign', gameId: gameId });
+    // confirm() pauses timers and network events, so validate everything again.
+    if (!gameStarted || gameOver || !connection || !connection.open) return;
+    if (!sendPacket({ type: 'resign', gameId: gameId })) return;
     finishGame(otherColour(myColour), 'You resigned. Your friend wins this one.');
   }
 
@@ -3773,6 +3802,7 @@
   });
 
   el.customTimeButton.addEventListener('click', function () {
+    if (pendingChallenge || incomingChallenge) return;
     el.customTimeFields.hidden = !el.customTimeFields.hidden;
     if (!el.customTimeFields.hidden) {
       el.customTimeButton.classList.add('active');
@@ -3781,6 +3811,13 @@
     } else {
       updateTimeControlUi();
     }
+  });
+
+  el.customMinutes.addEventListener('keydown', function (event) {
+    if (event.key === 'Enter') { event.preventDefault(); el.applyCustomTime.click(); }
+  });
+  el.customIncrement.addEventListener('keydown', function (event) {
+    if (event.key === 'Enter') { event.preventDefault(); el.applyCustomTime.click(); }
   });
 
   el.applyCustomTime.addEventListener('click', function () {
@@ -3806,8 +3843,18 @@
 
   el.rematchCustomTimeButton.addEventListener('click', function () {
     el.rematchCustomTimeFields.hidden = !el.rematchCustomTimeFields.hidden;
-    if (!el.rematchCustomTimeFields.hidden) el.rematchCustomMinutes.focus();
+    const open = !el.rematchCustomTimeFields.hidden;
+    el.rematchCustomTimeButton.classList.toggle('active', open);
+    el.rematchCustomTimeButton.setAttribute('aria-pressed', open ? 'true' : 'false');
+    if (open) el.rematchCustomMinutes.focus();
     else setRematchTimeControl(rematchTimeControl.minutes, rematchTimeControl.increment);
+  });
+
+  el.rematchCustomMinutes.addEventListener('keydown', function (event) {
+    if (event.key === 'Enter') { event.preventDefault(); el.rematchApplyCustomTime.click(); }
+  });
+  el.rematchCustomIncrement.addEventListener('keydown', function (event) {
+    if (event.key === 'Enter') { event.preventDefault(); el.rematchApplyCustomTime.click(); }
   });
 
   el.rematchApplyCustomTime.addEventListener('click', function () {
@@ -3834,6 +3881,7 @@
   el.connectForm.addEventListener('submit', function (event) {
     event.preventDefault();
     SoundFX.unlock();
+    if (pendingChallenge || incomingChallenge || connection) return;
     connectToOpponent(el.toConnectID.value);
   });
 
@@ -3882,19 +3930,28 @@
     event.preventDefault();
     sendChatMessage(el.chatInput.value);
     el.chatInput.value = '';
-    el.chatInput.focus();
+    // Do not forcibly refocus after a touch submission; mobile browsers may
+    // reopen the software keyboard after the user intended to dismiss it.
   });
 
   el.promotionPanel.querySelectorAll('[data-promotion]').forEach(function (button) {
     button.addEventListener('click', function () {
+      if (button.disabled || !isBoardInteractive()) return;
       promotionChoice = button.dataset.promotion;
+      if (pendingPremove) pendingPremove.promotion = promotionChoice;
       el.promotionPanel.querySelectorAll('[data-promotion]').forEach(function (item) {
         item.setAttribute('aria-pressed', item === button ? 'true' : 'false');
       });
+      if (pendingPremove) {
+        el.boardHint.textContent = 'Premove queued: ' + pendingPremove.from + ' → ' +
+          pendingPremove.to + ' (' + promotionChoice.toUpperCase() +
+          '). It will play automatically if legal. Tap either marked square to cancel.';
+      }
     });
   });
 
   setRematchTimeControl(rematchTimeControl.minutes, rematchTimeControl.increment);
+  updatePreGameControls();
   updateControlAvailability();
 
   // ICE automatically checks local host candidates and server-reflexive
