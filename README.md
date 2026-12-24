@@ -4,7 +4,7 @@ A little place to play chess with a friend. Remote Chess is a lightweight, brows
 
 ## Play
 
-Open the app and enter your chess room; a unique player code is assigned automatically by PeerJS and saved in that browser for future visits. Share that code with your friend, then enter your friend's code to send a challenge. You no longer need to choose or type your own code.
+Open the app and enter your chess room; a random 7-character letters-and-numbers player code is generated and checked for availability before it is saved in that browser for future visits. Share that code with your friend, then enter your friend's code to send a challenge. You no longer need to choose or type your own code.
 
 **GitHub Pages URL (after activation):** https://khemsinghbhati.github.io/remote-chess/
 
@@ -12,7 +12,7 @@ To publish it, enable GitHub Pages once in **Settings → Pages → Build and de
 
 ## Features
 
-- Automatically assigned unique player codes, challenge acceptance, and selectable White, Black, or Random colour preferences.
+- Automatically assigned, randomly generated 7-character alphanumeric player codes (with availability checks), challenge acceptance, and selectable White, Black, or Random colour preferences.
 - Automatic PeerJS/WebRTC connections with an independent native WebRTC fallback.
 - Legal chess moves powered by Chess.js.
 - Drag-and-drop on desktop and touch screens, with tap-to-select and tap-to-move retained on mobile.
