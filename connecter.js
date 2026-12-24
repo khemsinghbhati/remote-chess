@@ -28,6 +28,7 @@
     connectPanel: document.getElementById('connectPanel'),
     connectForm: document.getElementById('connectForm'),
     toConnectID: document.getElementById('toConnectID'),
+    lanOnlyMode: document.getElementById('lanOnlyMode'),
     connectButton: document.getElementById('connectButton'),
     connectError: document.getElementById('connectError'),
     connectionStatus: document.getElementById('connectionStatus'),
@@ -67,7 +68,7 @@
   let connection = null;
   let connectionAttemptTimer = null;
   let peerStartupTimer = null;
-  let relayAvailable = false;
+  const localNetworkOnly = localStorage.getItem('remoteChessLanOnly') === 'true';
   let opponentId = '';
   let myColour = 'white';
   let game = new Chess();
@@ -530,6 +531,7 @@
     connection = conn;
     myColour = colour;
     opponentId = conn.peer || '';
+    attachPeerConnectionDiagnostics(conn);
     setConnectionStatus('Connecting to ' + opponentId + '…');
 
     let didOpen = false;
@@ -537,7 +539,7 @@
       if (connection !== conn || conn.open) return;
       failPendingConnection(
         conn,
-        'No network connection was established within 30 seconds. Check both devices are online, then retry.'
+        localNetworkOnly ? 'No local network route was established. The Wi-Fi may prevent devices from communicating directly.' : 'No direct peer route was established within 30 seconds. The network may block device-to-device traffic.'
       );
     }, 30000);
 
@@ -549,7 +551,7 @@
       } else if (state === 'failed') {
         failPendingConnection(
           conn,
-          'The network could not establish a WebRTC route. A TURN relay may be needed on this network.'
+          localNetworkOnly ? 'The LAN-only connection failed. The Wi-Fi may isolate devices or block direct peer traffic.' : 'The direct peer connection failed. Try LAN-only mode when both devices use the same Wi-Fi; the network may block device-to-device traffic.'
         );
       }
     });
@@ -582,6 +584,7 @@
       readyReceived = false;
       GameClock.reset();
       setConnectedUi();
+      window.setTimeout(function () { reportSelectedIceRoute(conn); }, 700);
       sendPacket({
         type: 'hello',
         protocol: 2,
@@ -615,7 +618,9 @@
       if (connection !== conn) return;
       if (!didOpen) {
         const message = error && (error.type === 'negotiation-failed' || error.type === 'webrtc') ?
-          'The devices could not find a working network route. Check the network and TURN relay setup, then retry.' :
+          (localNetworkOnly ?
+            'A direct local-network route could not be established. Your college Wi-Fi may block communication between devices.' :
+            'A direct peer connection could not be established. Try LAN-only mode if both devices are on the same Wi-Fi.') :
           'The connection failed before the game could start. Check the player code and retry.';
         failPendingConnection(conn, message);
       } else {
@@ -1435,92 +1440,120 @@
 
   updateControlAvailability();
 
-  const baseIceServers = [
+  // PeerJS is used only for signaling. Game traffic is always peer-to-peer;
+  // no TURN relay is configured. LAN-only mode gathers local host candidates only.
+  el.lanOnlyMode.checked = localNetworkOnly;
+  el.lanOnlyMode.addEventListener('change', function () {
+    if (connection && connection.open) {
+      el.lanOnlyMode.checked = localNetworkOnly;
+      showToast('Finish or disconnect the current game before changing network mode.', 'error');
+      return;
+    }
+    localStorage.setItem('remoteChessLanOnly', el.lanOnlyMode.checked ? 'true' : 'false');
+    window.location.reload();
+  });
+
+  const directIceServers = [
     { urls: 'stun:stun.l.google.com:19302' }
   ];
 
-  function isUsableIceServer(server) {
-    if (!server || typeof server !== 'object') return false;
-    const urls = Array.isArray(server.urls) ? server.urls : [server.urls || server.url];
-    return urls.some(function (url) {
-      return typeof url === 'string' && /^(stun|turn|turns):/i.test(url);
-    });
-  }
-
-  async function loadIceConfiguration() {
-    const iceServers = baseIceServers.slice();
-    let relayReady = false;
-    const turnConfig = window.REMOTE_CHESS_TURN_CONFIG || {};
-    const appName = typeof turnConfig.appName === 'string' ? turnConfig.appName.trim() : '';
-    const apiKey = typeof turnConfig.apiKey === 'string' ? turnConfig.apiKey.trim() : '';
-
-    if (!appName || !apiKey) {
-      console.info('Metered TURN is not configured in this GitHub Pages deployment.');
-      return {
-        relayReady: false,
-        config: { iceServers: iceServers, sdpSemantics: 'unified-plan' }
-      };
-    }
-
-    if (!/^[A-Za-z0-9-]+$/.test(appName)) {
-      console.warn('Metered app name has an invalid format.');
-      return {
-        relayReady: false,
-        config: { iceServers: iceServers, sdpSemantics: 'unified-plan' }
-      };
-    }
-
-    try {
-      const endpoint = new URL('https://' + appName + '.metered.live/api/v1/turn/credentials');
-      endpoint.searchParams.set('apiKey', apiKey);
-      endpoint.searchParams.set('region', 'india');
-
-      const controller = new AbortController();
-      const timeout = window.setTimeout(function () { controller.abort(); }, 8000);
-      let response;
-      try {
-        response = await fetch(endpoint.toString(), {
-          method: 'GET',
-          cache: 'no-store',
-          headers: { 'Accept': 'application/json' },
-          signal: controller.signal
-        });
-      } finally {
-        window.clearTimeout(timeout);
-      }
-
-      if (!response.ok) {
-        console.warn('Metered TURN credentials request failed:', response.status);
-      } else {
-        const payload = await response.json();
-        const suppliedServers = Array.isArray(payload) ? payload :
-          (payload && Array.isArray(payload.iceServers) ? payload.iceServers : []);
-        const validServers = suppliedServers.filter(isUsableIceServer);
-        const includesTurn = validServers.some(function (server) {
-          const urls = Array.isArray(server.urls) ? server.urls : [server.urls || server.url];
-          return urls.some(function (url) {
-            return typeof url === 'string' && /^turns?:/i.test(url);
-          });
-        });
-
-        if (includesTurn) {
-          validServers.forEach(function (server) { iceServers.push(server); });
-          relayReady = true;
-        } else {
-          console.warn('Metered response did not contain a usable TURN server.');
-        }
-      }
-    } catch (error) {
-      console.warn('Metered TURN credentials could not be loaded; continuing with direct ICE:', error.message);
-    }
-
+  function getIceConfiguration() {
+    const iceServers = localNetworkOnly ? [] : directIceServers.slice();
+    const mode = localNetworkOnly ? 'lan-only' : 'direct-p2p';
+    console.info('Remote Chess connection mode:', mode);
+    console.info(localNetworkOnly ?
+      'ICE is limited to local host candidates; no STUN/TURN servers are used.' :
+      'ICE uses local host candidates plus Google STUN; no TURN relay is configured.');
     return {
-      relayReady: relayReady,
+      mode: mode,
       config: {
         iceServers: iceServers,
+        iceTransportPolicy: 'all',
         sdpSemantics: 'unified-plan'
       }
     };
+  }
+
+  async function reportSelectedIceRoute(conn, attempt) {
+    attempt = attempt || 0;
+    if (connection !== conn || !conn.peerConnection ||
+        typeof conn.peerConnection.getStats !== 'function') return;
+    try {
+      const stats = await conn.peerConnection.getStats();
+      let selectedPair = null;
+      stats.forEach(function (report) {
+        if (report.type === 'transport' && report.selectedCandidatePairId) {
+          selectedPair = stats.get(report.selectedCandidatePairId) || null;
+        }
+      });
+      if (!selectedPair) {
+        stats.forEach(function (report) {
+          if (!selectedPair && report.type === 'candidate-pair' &&
+              report.state === 'succeeded' && report.nominated) selectedPair = report;
+        });
+      }
+      if (!selectedPair) {
+        if (attempt < 5) window.setTimeout(function () {
+          reportSelectedIceRoute(conn, attempt + 1);
+        }, 500);
+        return;
+      }
+      const local = stats.get(selectedPair.localCandidateId);
+      const remote = stats.get(selectedPair.remoteCandidateId);
+      if (!local || !remote) return;
+      const route = {
+        localCandidate: local.candidateType || 'unknown',
+        remoteCandidate: remote.candidateType || 'unknown',
+        protocol: local.protocol || remote.protocol || 'unknown'
+      };
+      console.info('Remote Chess selected direct ICE route:', route);
+      setConnectionStatus(
+        route.localCandidate === 'host' && route.remoteCandidate === 'host' ?
+          'Connected directly over your local network.' :
+          'Connected directly peer-to-peer.',
+        'success'
+      );
+    } catch (error) {
+      console.debug('Could not inspect the selected ICE route:', error.message);
+    }
+  }
+
+  function attachPeerConnectionDiagnostics(conn) {
+    let attempts = 0;
+    function tryAttach() {
+      if (connection !== conn) return;
+      const pc = conn.peerConnection;
+      if (!pc || typeof pc.addEventListener !== 'function') {
+        attempts += 1;
+        if (attempts < 40) window.setTimeout(tryAttach, 100);
+        return;
+      }
+      if (pc.__remoteChessDiagnosticsAttached) return;
+      pc.__remoteChessDiagnosticsAttached = true;
+      pc.addEventListener('icecandidate', function (event) {
+        if (!event.candidate || !event.candidate.candidate) return;
+        const match = event.candidate.candidate.match(/\btyp\s+(host|srflx|prflx|relay)\b/);
+        console.debug('Remote Chess gathered ICE candidate type:', match ? match[1] : 'unknown');
+      });
+      pc.addEventListener('icecandidateerror', function (event) {
+        console.warn('Remote Chess ICE candidate error:', {
+          url: event.url, errorCode: event.errorCode, errorText: event.errorText
+        });
+      });
+      pc.addEventListener('iceconnectionstatechange', function () {
+        console.info('Remote Chess ICE connection state:', pc.iceConnectionState);
+        if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+          reportSelectedIceRoute(conn);
+        }
+        if (pc.iceConnectionState === 'failed') {
+          console.warn('Remote Chess ICE checks failed; no direct candidate pair worked.');
+        }
+      });
+      pc.addEventListener('connectionstatechange', function () {
+        console.info('Remote Chess peer connection state:', pc.connectionState);
+      });
+    }
+    tryAttach();
   }
 
   async function initializePeer() {
@@ -1529,10 +1562,12 @@
       return;
     }
 
-    setConnectionStatus('Preparing your room and checking network routes…');
-    const network = await loadIceConfiguration();
-    relayAvailable = network.relayReady;
-
+    const network = getIceConfiguration();
+    setConnectionStatus(
+      network.mode === 'lan-only' ?
+        'Opening your room in LAN-only mode…' :
+        'Opening your room for a direct peer-to-peer game…'
+    );
     peer = new Peer(playerId, {
       debug: 2,
       config: network.config
@@ -1548,10 +1583,10 @@
       window.clearTimeout(peerStartupTimer);
       peerStartupTimer = null;
       el.playerID.textContent = id;
-      const relayMessage = relayAvailable ?
-        ' A backup relay is ready.' :
-        ' Direct connection is available, but this deployment has no TURN relay configured.';
-      setConnectionStatus('Your room is ready. Share your code with a friend.' + relayMessage, 'ready');
+      const networkMessage = localNetworkOnly ?
+        ' LAN-only mode is active: no STUN or relay server will be used.' :
+        ' Game traffic will connect directly to the other browser; no relay server is used.';
+      setConnectionStatus('Your room is ready. Share your code with a friend.' + networkMessage, 'ready');
     });
 
     peer.on('connection', function (conn) {

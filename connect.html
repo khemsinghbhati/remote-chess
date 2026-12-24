@@ -96,6 +96,17 @@
           <p class="field-help" id="connectError" role="alert">Enter a valid code with 3–24 letters, numbers, hyphens or underscores.</p>
         </form>
 
+        <div class="network-mode-option">
+          <label for="lanOnlyMode">
+            <input type="checkbox" id="lanOnlyMode">
+            <span class="network-mode-copy">
+              <strong>Both devices are on the same Wi-Fi / LAN</strong>
+              <small>Use local network addresses only. No STUN or relay server.</small>
+            </span>
+          </label>
+          <p>Turn this on for both devices when testing on the same network. The room reloads to apply the setting.</p>
+        </div>
+
         <div class="connect-hint">
           <span class="hint-icon" aria-hidden="true">☀</span>
           <p><strong>How to start:</strong> one player enters the other's code. The player who sends the invite gets White; colours switch after each rematch.</p>
@@ -209,7 +220,6 @@
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="turn-config.js"></script>
   <script src="connecter.js"></script>
 </body>
 </html>
