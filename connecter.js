@@ -2578,8 +2578,9 @@
             clockCapturedAt: Date.now()
           });
           sendPacket({
-            type: 'game-end',
+            type: 'resume-rejected',
             gameId: gameId,
+            reason: 'game-ended',
             winner: gameResult.winner,
             message: gameResult.message,
             fen: game.fen(),
@@ -2754,8 +2755,16 @@
         !isHistoryPrefix(game.history(), packet.history)) return;
     // Wall-clock timestamps are local-device data; use the peer's clock snapshot as sent.
     const remoteClock = packet.clockState;
-    if (GameClock.isEnabled() && !GameClock.canApplyRemoteState(remoteClock)) return;
-    if (GameClock.isEnabled()) GameClock.applyRemoteState(remoteClock);
+    const remotePositionIsTerminal = replacement.game_over() ||
+      replacement.moves().length === 0 || replacement.insufficient_material() ||
+      replacement.in_threefold_repetition() || replacement.in_draw();
+    if (GameClock.isEnabled()) {
+      const clockValid = GameClock.canApplyRemoteState(remoteClock) &&
+        (remotePositionIsTerminal || remoteClock.activeColor === sideCode(myColour));
+      if (!clockValid) return;
+      if (remotePositionIsTerminal) GameClock.applyFrozenState(remoteClock);
+      else GameClock.applyRemoteState(remoteClock);
+    }
     cancelActiveBoardInteractions();
     game = replacement;
     gameSyncReady = true;
