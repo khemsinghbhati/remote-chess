@@ -1435,11 +1435,6 @@
 
   updateControlAvailability();
 
-  if (typeof Peer !== 'function') {
-    setConnectionStatus('PeerJS could not load. Check your internet connection and reload.', 'error');
-    return;
-  }
-
   const baseIceServers = [
     { urls: 'stun:stun.l.google.com:19302' }
   ];
@@ -1503,14 +1498,14 @@
   }
 
   async function initializePeer() {
-    setConnectionStatus('Preparing your room and checking network routes…');
-    const network = await loadIceConfiguration();
-    relayAvailable = network.relayReady;
-
     if (typeof Peer !== 'function') {
       setConnectionStatus('PeerJS could not load. Check your internet connection and reload.', 'error');
       return;
     }
+
+    setConnectionStatus('Preparing your room and checking network routes…');
+    const network = await loadIceConfiguration();
+    relayAvailable = network.relayReady;
 
     peer = new Peer(playerId, {
       debug: 2,
@@ -1533,23 +1528,23 @@
       setConnectionStatus('Your room is ready. Share your code with a friend.' + relayMessage, 'ready');
     });
 
-  peer.on('connection', function (conn) {
-    if (connection && connection.open) {
-      conn.close();
-      return;
-    }
-    attachConnection(conn, 'black');
-  });
+    peer.on('connection', function (conn) {
+      if (connection && connection.open) {
+        conn.close();
+        return;
+      }
+      attachConnection(conn, 'black');
+    });
 
-  peer.on('disconnected', function () {
-    setConnectionStatus('Reconnecting to the connection service…');
-    try {
-      peer.reconnect();
-    } catch (error) {
-      console.error('Peer reconnect failed:', error);
-      setConnectionStatus('Could not reconnect. Reload this page to try again.', 'error');
-    }
-  });
+    peer.on('disconnected', function () {
+      setConnectionStatus('Reconnecting to the connection service…');
+      try {
+        peer.reconnect();
+      } catch (error) {
+        console.error('Peer reconnect failed:', error);
+        setConnectionStatus('Could not reconnect. Reload this page to try again.', 'error');
+      }
+    });
 
     peer.on('error', function (error) {
       console.error('PeerJS error:', error);
@@ -1558,16 +1553,16 @@
       const messages = {
         'peer-unavailable': 'That player code is not online. Check the code and try again.',
         'unavailable-id': 'That player code is already in use. Choose a different code.',
-        'invalid-id': 'That player code is not valid. Return and choose another one.',
+        'invalid-id': 'That player code is not valid. Return to the room and choose another one.',
         'network': 'Could not reach the PeerJS signaling service. Both devices need internet access.',
         'socket-error': 'The signaling connection was blocked or interrupted by the network.',
         'server-error': 'The PeerJS signaling service returned an error. Please retry.',
         'webrtc': 'The browser could not create a WebRTC connection. Update the browser and retry.',
         'browser-incompatible': 'This browser does not support the connection features needed for online play.'
       };
-    const message = messages[error.type] || 'Something went wrong while connecting. Please try again.';
-    setConnectionStatus(message, 'error');
-    showToast(message, 'error');
+      const message = messages[error.type] || 'Something went wrong while connecting. Please try again.';
+      setConnectionStatus(message, 'error');
+      showToast(message, 'error');
     });
   }
 
