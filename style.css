@@ -230,6 +230,40 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   user-select: none;
   -webkit-touch-callout: none;
 }
+/* User annotations: right-click a square to mark it, or right-drag to draw an arrow. */
+#myBoard .square-55d63.square-user-marked::after {
+  content: "";
+  position: absolute;
+  inset: 5%;
+  z-index: 4;
+  border: 4px solid rgba(190, 83, 72, .82);
+  border-radius: 10px;
+  background: rgba(220, 112, 96, .22);
+  pointer-events: none;
+}
+#myBoard .board-b72b1 { position: relative; }
+#myBoard .board-annotation-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+#myBoard .board-user-arrow {
+  fill: none;
+  stroke: rgba(58, 133, 89, .88);
+  stroke-width: 10;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#myBoard .board-user-arrow-preview {
+  stroke-dasharray: 15 11;
+  opacity: .68;
+}
+#myBoard .board-user-arrow-head { fill: rgba(58, 133, 89, .92); }
 /* Chessboard.js layout fallback: keep the 8x8 board intact even if its CDN stylesheet is unavailable. */
 #myBoard .board-b72b1 { width: 100%; border: 0; box-sizing: border-box; }
 #myBoard .square-55d63 {
