@@ -3375,6 +3375,7 @@
     cleanupMousePieceDrag(mouseGesture);
     cleanupTouchPieceDrag(touchGesture);
     clearHoverHighlights();
+    renderBoardAnnotations();
     document.querySelectorAll('body > .touch-drag-ghost, body > .piece-417db').forEach(function (node) {
       node.remove();
     });
