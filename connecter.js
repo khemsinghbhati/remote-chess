@@ -928,7 +928,11 @@
     automaticReconnectTimer = window.setTimeout(function () {
       automaticReconnectTimer = null;
       if (connection && connection.open) return;
-      if (peer && peer.open) connectToOpponent(opponentId);
+      if (!peer || !peer.open) {
+        scheduleAutomaticResume(3000);
+        return;
+      }
+      connectToOpponent(opponentId);
     }, Number.isFinite(delay) ? delay : 1200);
   }
 
@@ -971,7 +975,13 @@
     setConnectionStatus('You are connected with ' + opponentId + '. Have a lovely game!', 'success');
     SoundFX.renderToggle();
     addChatMessage('Remote Chess', 'You are connected. Good luck, and have fun!', 'system');
-    initializeBoard();
+    if (!board) {
+      initializeBoard();
+    } else {
+      board.orientation(myColour);
+      board.position(game.fen());
+      updateHighlights();
+    }
     updateGameUi();
   }
 
