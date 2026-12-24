@@ -214,7 +214,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .player-tag { margin-left: auto; padding: 5px 9px; border-radius: 99px; background: #f1edf7; color: #86789c; font-size: .6rem; font-weight: 700; letter-spacing: .1em; }
 .you-tag { background: #eaf2e8; color: var(--green); }
 .board-annotation-hint { margin: -2px 4px 12px; color: #969486; text-align: center; font-size: .72rem; line-height: 1.45; }
-.board-frame { position: relative; width: min(100%, 680px, calc(100dvh - 240px)); margin: 12px auto; padding: 8px; border: 1px solid #e9e2d5; border-radius: 16px; background: #fffaf0; box-shadow: inset 0 0 0 3px rgba(255,255,255,.85); }
+.board-frame { position: relative; width: min(100%, 680px, max(240px, calc(100dvh - 240px))); margin: 12px auto; padding: 8px; border: 1px solid #e9e2d5; border-radius: 16px; background: #fffaf0; box-shadow: inset 0 0 0 3px rgba(255,255,255,.85); }
 #myBoard { width: 100%; }
 /* Allow page scrolling while idle; active chess gestures are cancelled in JS. */
 #myBoard,
@@ -644,7 +644,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   .board-frame { width: 100%; }
   .board-foot-note { min-width: 0; }
   #boardHint { overflow-wrap: anywhere; }
-  .board-frame { width: 100%; max-width: min(100%, calc(100dvh - 210px)); }
+  .board-frame { width: 100%; max-width: min(100%, max(240px, calc(100dvh - 210px))); }
   .player-details strong { max-width: min(42vw, 220px); }
   .chess-clock { white-space: nowrap; }
   .app-header { align-items: center; }
