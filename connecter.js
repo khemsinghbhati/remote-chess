@@ -459,6 +459,7 @@
     el.youLabel.textContent = playerId;
     el.yourColour.textContent = myColour.charAt(0).toUpperCase() + myColour.slice(1);
     setConnectionStatus('You are connected with ' + opponentId + '. Have a lovely game!', 'success');
+    SoundFX.renderToggle();
     addChatMessage('Remote Chess', 'You are connected. Good luck, and have fun!', 'system');
     initializeBoard();
     updateGameUi();
@@ -772,6 +773,7 @@
 
   function onDragStart(source, piece) {
     if (!isPlayersTurn()) return false;
+    clearHoverHighlights();
     const pieceColour = piece.charAt(0);
     if (pieceColour !== sideCode(myColour)) return false;
     selectedSquare = source;
@@ -1087,6 +1089,7 @@
     gameOver = true;
     gameStarted = false;
     GameClock.stop();
+    GameClock.render();
     SoundFX.playGameOver();
     selectedSquare = null;
     clearHoverHighlights();
@@ -1222,6 +1225,9 @@
     game = new Chess();
     currentPly = 0;
     gameOver = false;
+    gameStarted = false;
+    readyReceived = false;
+    GameClock.reset();
     lastMove = null;
     selectedSquare = null;
     drawOfferSent = false;
@@ -1244,8 +1250,9 @@
     }
     el.turnStatus.textContent = 'Your move';
     addChatMessage('Remote Chess', 'New game! Colours have switched. Good luck!', 'system');
-    updateGameUi();
     updateHighlights();
+    if (myColour === 'white') startAuthoritativeGame();
+    else updateGameUi();
   }
 
   function sendChatMessage(message) {
