@@ -1198,6 +1198,114 @@
     });
   }
 
+  function showFinalBoard() {
+    if (!gameOver) return;
+    el.boardGameOverlay.hidden = true;
+    el.showResultButton.hidden = false;
+    window.requestAnimationFrame(function () {
+      if (board) board.resize();
+      renderBoardAnnotations();
+      updateHighlights();
+    });
+  }
+
+  function showGameResult() {
+    if (!gameOver) return;
+    el.boardGameOverlay.hidden = false;
+    el.showResultButton.hidden = true;
+  }
+
+  function resetMatchForRoom() {
+    cancelActiveBoardInteractions();
+    stopSessionPersistence();
+    stopMoveRetryLoop();
+    stopResumeRetryLoop();
+    if (automaticReconnectTimer !== null) {
+      window.clearTimeout(automaticReconnectTimer);
+      automaticReconnectTimer = null;
+    }
+    clearActiveGameSession();
+    game = new Chess();
+    currentPly = 0;
+    gameStarted = false;
+    gameOver = false;
+    gameSyncReady = false;
+    readyReceived = false;
+    gameResult = null;
+    activeMatchToken = null;
+    lastRematchId = null;
+    pendingChallenge = null;
+    incomingChallenge = null;
+    incomingRematchId = null;
+    incomingRematchConfig = null;
+    pendingRematchId = null;
+    pendingRematchConfig = null;
+    pendingPremove = null;
+    selectedSquare = null;
+    lastMove = null;
+    drawOfferSent = false;
+    incomingDrawOffer = false;
+    pendingMovePackets = [];
+    opponentId = '';
+    promotionChoice = 'q';
+    GameClock.stop();
+    GameClock.configure(selectedTimeControl);
+    el.gameLayout.classList.remove('game-over');
+    el.gameOverCard.hidden = true;
+    el.boardGameOverlay.hidden = true;
+    el.rematchPrompt.hidden = true;
+    el.rematchSetupPanel.hidden = true;
+    el.rematchCustomTimeFields.hidden = true;
+    el.rematchCustomTimeError.classList.remove('visible');
+    el.rematchCustomTimeButton.classList.remove('active');
+    el.rematchCustomTimeButton.setAttribute('aria-pressed', 'false');
+    el.rematchButton.hidden = false;
+    el.rematchButton.disabled = false;
+    el.drawPrompt.hidden = true;
+    el.incomingChallengePrompt.hidden = true;
+    el.promotionPanel.hidden = false;
+    el.promotionPanel.querySelectorAll('[data-promotion]').forEach(function (button) {
+      button.setAttribute('aria-pressed', button.dataset.promotion === 'q' ? 'true' : 'false');
+    });
+    el.showResultButton.hidden = true;
+    el.abandonSavedGameButton.hidden = true;
+    el.rematchStatus.textContent = '';
+    el.toConnectID.value = '';
+    el.connectButton.disabled = false;
+    clearBoardAnnotations();
+    if (board) {
+      setBoardOrientation(myColour);
+      setBoardPosition(game.fen());
+    }
+    updatePreGameControls();
+    showConnectView();
+    updateGameUi();
+    updateControlAvailability();
+    setConnectionStatus('Your room is ready. Share your code or connect to a friend.', 'ready');
+  }
+
+  function backToRoom() {
+    if (!gameOver) return;
+    const oldConnection = connection;
+    connection = null;
+    connectionRole = null;
+    resetMatchForRoom();
+    if (oldConnection) {
+      try { oldConnection.close(); } catch (error) {}
+    }
+  }
+
+  function leaveSavedGame() {
+    const oldConnection = connection;
+    connection = null;
+    connectionRole = null;
+    resetMatchForRoom();
+    if (oldConnection) {
+      try { oldConnection.close(); } catch (error) {}
+    }
+    showToast('The saved game was abandoned. You are back in your room.');
+  }
+
   function setConnectedUi(isLiveConnection) {
     showGameView();
     el.opponentLabel.textContent = opponentId || 'Opponent';
@@ -2331,6 +2439,7 @@
             'Time control: ' + describeTimeControl(control) + '. You will play ' +
             otherColour(packet.requesterColour) + '.';
           el.gameOverCard.hidden = true;
+          el.showResultButton.hidden = true;
           el.rematchSetupPanel.hidden = true;
           el.rematchButton.hidden = false;
           el.boardGameOverlay.hidden = false;
@@ -3551,6 +3660,9 @@
     el.gameLayout.classList.add('game-over');
     el.gameOverCard.hidden = false;
     el.boardGameOverlay.hidden = false;
+    el.viewBoardButton.hidden = false;
+    el.showResultButton.hidden = true;
+    el.abandonSavedGameButton.hidden = true;
     el.gameOverTitle.textContent = winner === 'draw' ? 'A friendly draw!' : (winner === myColour ? 'You did it!' : 'Good game!');
     el.gameOverMessage.textContent = message;
     el.boardHint.textContent = 'That was a good game. Fancy another?';
@@ -3819,6 +3931,9 @@
     promotionChoice = 'q';
     el.gameLayout.classList.remove('game-over');
     el.gameOverCard.hidden = true;
+    el.viewBoardButton.hidden = true;
+    el.showResultButton.hidden = true;
+    el.abandonSavedGameButton.hidden = true;
     el.drawPrompt.hidden = true;
     el.rematchPrompt.hidden = true;
     el.rematchSetupPanel.hidden = true;
@@ -3977,6 +4092,10 @@
   el.acceptRematchButton.addEventListener('click', acceptRematch);
   el.declineRematchButton.addEventListener('click', declineRematch);
   el.rematchButton.addEventListener('click', requestRematch);
+  el.viewBoardButton.addEventListener('click', showFinalBoard);
+  el.showResultButton.addEventListener('click', showGameResult);
+  el.backToRoomButton.addEventListener('click', backToRoom);
+  el.abandonSavedGameButton.addEventListener('click', leaveSavedGame);
   el.sendRematchButton.addEventListener('click', sendRematchRequest);
   el.cancelRematchSetupButton.addEventListener('click', cancelRematchSetup);
   el.acceptChallengeButton.addEventListener('click', acceptIncomingChallenge);
