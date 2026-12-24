@@ -105,6 +105,19 @@
   let incomingDrawOffer = false;
   let pendingRematchId = null;
   let incomingRematchId = null;
+  let nativeSignalSocket = null;
+  let nativeSignalReady = false;
+  let nativeSignalDisabled = false;
+  let nativeSignalToken = '';
+  let nativeSignalReconnectTimer = null;
+  let nativeSignalHeartbeatTimer = null;
+  let nativeSignalQueue = [];
+  let nativeFallbackAttempted = false;
+  let nativeFallbackPending = null;
+  let nativeFallbackWaitTimer = null;
+  const nativeConnections = new Map();
+  const nativeSignalSuffix = '-rcnative';
+  const nativeDataChannelLabel = 'remote-chess-native-v1';
   let pendingRematchConfig = null;
   let incomingRematchConfig = null;
   let lastRematchId = null;
@@ -595,6 +608,435 @@
     });
   }
 
+
+  // Native fallback: the main PeerJS DataConnection path remains untouched.
+  // On pre-open failure, this creates RTCPeerConnection/RTCDataChannel directly
+  // and exchanges SDP/ICE over a separate PeerServer signaling WebSocket.
+  function nativePeerId(baseId) {
+    return baseId + nativeSignalSuffix;
+  }
+
+  function makeNativeConnectionId() {
+    const bytes = new Uint8Array(12);
+    if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+      window.crypto.getRandomValues(bytes);
+    } else {
+      for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    return 'rcnative-' + Array.from(bytes).map(function (value) {
+      return value.toString(16).padStart(2, '0');
+    }).join('');
+  }
+
+  function sendNativeSignal(type, payload, targetId) {
+    const message = { type: type, payload: payload, dst: nativePeerId(targetId) };
+    if (!nativeSignalReady || !nativeSignalSocket ||
+        nativeSignalSocket.readyState !== WebSocket.OPEN) {
+      if (nativeSignalQueue.length < 80) nativeSignalQueue.push(message);
+      return false;
+    }
+    try {
+      nativeSignalSocket.send(JSON.stringify(message));
+      return true;
+    } catch (error) {
+      console.warn('Native WebRTC signaling send failed:', error);
+      if (nativeSignalQueue.length < 80) nativeSignalQueue.push(message);
+      return false;
+    }
+  }
+
+  function clearNativeFallbackWaitTimer() {
+    if (nativeFallbackWaitTimer !== null) {
+      window.clearTimeout(nativeFallbackWaitTimer);
+      nativeFallbackWaitTimer = null;
+    }
+  }
+
+  function failNativeFallbackWait(targetId) {
+    if (!nativeFallbackPending || nativeFallbackPending.targetId !== targetId) return;
+    nativeFallbackPending = null;
+    clearNativeFallbackWaitTimer();
+    connection = null;
+    connectionRole = null;
+    el.connectButton.disabled = false;
+    setConnectionStatus(
+      'The automatic WebRTC fallback could not open a route. This network may require a relay route that it permits.',
+      'error'
+    );
+    showToast('Could not establish a connection to your friend.', 'error');
+    updateControlAvailability();
+  }
+
+  function launchNativeFallback() {
+    if (!nativeFallbackPending) return;
+    if (nativeSignalDisabled) {
+      failNativeFallbackWait(nativeFallbackPending.targetId);
+      return;
+    }
+    if (!nativeSignalReady) {
+      setConnectionStatus('Preparing the independent WebRTC fallback route…');
+      if (nativeFallbackWaitTimer === null) {
+        const waitingFor = nativeFallbackPending.targetId;
+        nativeFallbackWaitTimer = window.setTimeout(function () {
+          failNativeFallbackWait(waitingFor);
+        }, 55000);
+      }
+      return;
+    }
+
+    const pending = nativeFallbackPending;
+    const targetId = pending.targetId;
+    const appRole = pending.role;
+    if (!targetId || !/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/.test(targetId)) {
+      failNativeFallbackWait(targetId);
+      return;
+    }
+
+    // Deterministic offerer selection avoids simultaneous-offer glare.
+    if (playerId < targetId) {
+      clearNativeFallbackWaitTimer();
+      nativeFallbackPending = null;
+      const connectionId = makeNativeConnectionId();
+      const nativeConn = createNativeRtcConnection(targetId, connectionId);
+      nativeConnections.set(connectionId, nativeConn);
+      setConnectionStatus('Direct PeerJS routing failed. Opening the independent native WebRTC route…');
+      attachConnection(nativeConn, appRole);
+      nativeConn.createOffer().catch(function (error) {
+        console.error('Native WebRTC offer failed:', error);
+        if (connection === nativeConn) {
+          failPendingConnection(nativeConn, 'The independent WebRTC route could not be opened.');
+        }
+      });
+    } else {
+      setConnectionStatus('Waiting for your friend’s native WebRTC route…');
+      if (nativeFallbackWaitTimer === null) {
+        nativeFallbackWaitTimer = window.setTimeout(function () {
+          failNativeFallbackWait(targetId);
+        }, 55000);
+      }
+    }
+  }
+
+  function startNativeFallbackFromConnection(conn, reason) {
+    if (!conn || connection !== conn || conn.open || conn.isNativeFallback ||
+        nativeFallbackAttempted) return false;
+
+    const targetId = conn.peer || opponentId;
+    const appRole = connectionRole || 'outgoing';
+    if (!targetId) return false;
+
+    nativeFallbackAttempted = true;
+    clearConnectionAttemptTimer();
+    connection = null;
+    connectionRole = null;
+    try { conn.close(); } catch (error) {
+      console.debug('Could not close the failed PeerJS route:', error);
+    }
+
+    nativeFallbackPending = { targetId: targetId, role: appRole };
+    setConnectionStatus(
+      'The first route failed. Automatically trying a separate native WebRTC connection…'
+    );
+    console.info('Starting native WebRTC fallback:', {
+      reason: reason,
+      target: targetId,
+      applicationRole: appRole,
+      fallbackOfferer: playerId < targetId ? playerId : targetId
+    });
+    launchNativeFallback();
+    return true;
+  }
+
+  function createNativeRtcConnection(remoteId, connectionId) {
+    const eventHandlers = Object.create(null);
+    const remoteCandidateQueue = [];
+    const localCandidateQueue = [];
+    let remoteDescriptionReady = false;
+    let localDescriptionSent = false;
+    let dataChannel = null;
+    let closed = false;
+
+    const pc = new RTCPeerConnection(getIceConfiguration().config);
+    const nativeConn = {
+      peer: remoteId,
+      open: false,
+      isNativeFallback: true,
+      nativeConnectionId: connectionId,
+      peerConnection: pc,
+      on: function (eventName, callback) {
+        if (!eventHandlers[eventName]) eventHandlers[eventName] = [];
+        eventHandlers[eventName].push(callback);
+        return nativeConn;
+      },
+      emit: function (eventName, value) {
+        (eventHandlers[eventName] || []).slice().forEach(function (callback) {
+          try { callback(value); } catch (error) {
+            console.error('Native WebRTC event handler failed:', error);
+          }
+        });
+      },
+      send: function (packet) {
+        if (!nativeConn.open || !dataChannel || dataChannel.readyState !== 'open') return false;
+        try {
+          dataChannel.send(JSON.stringify(packet));
+          return true;
+        } catch (error) {
+          console.error('Could not send native WebRTC packet:', error);
+          return false;
+        }
+      },
+      close: function () {
+        if (closed) return;
+        closed = true;
+        nativeConn.open = false;
+        try { if (dataChannel) dataChannel.close(); } catch (error) {}
+        try { pc.close(); } catch (error) {}
+      },
+      createOffer: async function () {
+        nativeConn._createDataChannel();
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        sendNativeSignal('OFFER', {
+          sdp: pc.localDescription,
+          type: 'data',
+          connectionId: connectionId,
+          label: nativeDataChannelLabel,
+          reliable: true,
+          serialization: 'json'
+        }, remoteId);
+        localDescriptionSent = true;
+        flushLocalCandidates();
+      },
+      acceptOffer: async function (sdp) {
+        await pc.setRemoteDescription(sdp);
+        remoteDescriptionReady = true;
+        await flushRemoteCandidates();
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        sendNativeSignal('ANSWER', {
+          sdp: pc.localDescription,
+          type: 'data',
+          connectionId: connectionId
+        }, remoteId);
+        localDescriptionSent = true;
+        flushLocalCandidates();
+      },
+      acceptAnswer: async function (sdp) {
+        if (pc.signalingState !== 'have-local-offer') return;
+        await pc.setRemoteDescription(sdp);
+        remoteDescriptionReady = true;
+        await flushRemoteCandidates();
+      },
+      addRemoteCandidate: async function (candidate) {
+        if (!candidate) return;
+        if (!remoteDescriptionReady) {
+          remoteCandidateQueue.push(candidate);
+          return;
+        }
+        try { await pc.addIceCandidate(candidate); } catch (error) {
+          console.debug('Native WebRTC ignored an ICE candidate:', error);
+        }
+      },
+      _createDataChannel: function () {
+        bindDataChannel(pc.createDataChannel(nativeDataChannelLabel, { ordered: true }));
+      }
+    };
+
+    function sendCandidate(candidate) {
+      sendNativeSignal('CANDIDATE', {
+        candidate: candidate,
+        type: 'data',
+        connectionId: connectionId
+      }, remoteId);
+    }
+
+    function flushLocalCandidates() {
+      while (localCandidateQueue.length) sendCandidate(localCandidateQueue.shift());
+    }
+
+    async function flushRemoteCandidates() {
+      while (remoteCandidateQueue.length) {
+        const candidate = remoteCandidateQueue.shift();
+        try { await pc.addIceCandidate(candidate); } catch (error) {
+          console.debug('Native WebRTC ignored a queued ICE candidate:', error);
+        }
+      }
+    }
+
+    function bindDataChannel(channel) {
+      if (dataChannel && dataChannel !== channel) {
+        try { dataChannel.close(); } catch (error) {}
+      }
+      dataChannel = channel;
+      dataChannel.onopen = function () {
+        if (closed || connection !== nativeConn) return;
+        nativeConn.open = true;
+        clearConnectionAttemptTimer();
+        clearNativeFallbackWaitTimer();
+        nativeFallbackPending = null;
+        nativeConn.emit('open');
+      };
+      dataChannel.onmessage = function (event) {
+        if (connection !== nativeConn) return;
+        try {
+          const packet = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+          nativeConn.emit('data', packet);
+        } catch (error) {
+          console.warn('Ignored malformed native WebRTC packet:', error);
+        }
+      };
+      dataChannel.onerror = function (error) {
+        nativeConn.emit('error', error);
+      };
+      dataChannel.onclose = function () {
+        if (closed) return;
+        nativeConn.open = false;
+        nativeConn.emit('close');
+      };
+    }
+
+    pc.onicecandidate = function (event) {
+      if (!event.candidate) return;
+      const candidate = typeof event.candidate.toJSON === 'function' ?
+        event.candidate.toJSON() : {
+          candidate: event.candidate.candidate,
+          sdpMid: event.candidate.sdpMid,
+          sdpMLineIndex: event.candidate.sdpMLineIndex,
+          usernameFragment: event.candidate.usernameFragment
+        };
+      if (localDescriptionSent) sendCandidate(candidate);
+      else localCandidateQueue.push(candidate);
+    };
+    pc.oniceconnectionstatechange = function () {
+      nativeConn.emit('iceStateChanged', pc.iceConnectionState);
+    };
+    pc.ondatachannel = function (event) {
+      bindDataChannel(event.channel);
+    };
+
+    return nativeConn;
+  }
+
+  function handleNativeSignalingMessage(message) {
+    if (!message || typeof message.type !== 'string' || typeof message.src !== 'string') return;
+    if (!message.src.endsWith(nativeSignalSuffix)) return;
+    const remoteId = message.src.slice(0, -nativeSignalSuffix.length);
+    if (!/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/.test(remoteId) || remoteId === playerId) return;
+
+    const payload = message.payload || {};
+    if (payload.type !== 'data' || (payload.label && payload.label !== nativeDataChannelLabel) ||
+        typeof payload.connectionId !== 'string' ||
+        !/^rcnative-[a-f0-9]{24}$/.test(payload.connectionId)) return;
+    if (opponentId && opponentId !== remoteId) return;
+
+    if (message.type === 'OFFER') {
+      if (!payload.sdp || typeof payload.sdp.sdp !== 'string') return;
+      if (connection && connection.open) return;
+      if (connection && !connection.isNativeFallback) {
+        startNativeFallbackFromConnection(connection, 'the opponent opened the native route');
+      }
+      if (connection && connection.isNativeFallback) return;
+      if (nativeFallbackPending && nativeFallbackPending.targetId !== remoteId) return;
+
+      const appRole = nativeFallbackPending ? nativeFallbackPending.role : 'incoming';
+      clearNativeFallbackWaitTimer();
+      nativeFallbackPending = null;
+      nativeFallbackAttempted = true;
+      const nativeConn = createNativeRtcConnection(remoteId, payload.connectionId);
+      nativeConnections.set(payload.connectionId, nativeConn);
+      attachConnection(nativeConn, appRole);
+      nativeConn.acceptOffer(payload.sdp).catch(function (error) {
+        console.error('Native WebRTC answer failed:', error);
+        if (connection === nativeConn) {
+          failPendingConnection(nativeConn, 'The independent WebRTC route could not be completed.');
+        }
+      });
+      return;
+    }
+
+    const nativeConn = nativeConnections.get(payload.connectionId);
+    if (!nativeConn || nativeConn.peer !== remoteId || connection !== nativeConn) return;
+    if (message.type === 'ANSWER' && payload.sdp) {
+      nativeConn.acceptAnswer(payload.sdp).catch(function (error) {
+        console.error('Native WebRTC answer could not be applied:', error);
+        if (connection === nativeConn) {
+          failPendingConnection(nativeConn, 'The independent WebRTC answer was invalid.');
+        }
+      });
+    } else if (message.type === 'CANDIDATE' && payload.candidate) {
+      nativeConn.addRemoteCandidate(payload.candidate);
+    }
+  }
+
+  function initializeNativeSignaling() {
+    if (nativeSignalSocket || nativeSignalDisabled || typeof WebSocket !== 'function') return;
+    if (!nativeSignalToken) {
+      nativeSignalToken = Math.random().toString(36).slice(2) +
+        Math.random().toString(36).slice(2);
+    }
+    const url = 'wss://0.peerjs.com:443/peerjs?key=peerjs&id=' +
+      encodeURIComponent(nativePeerId(playerId)) + '&token=' +
+      encodeURIComponent(nativeSignalToken) + '&version=1.5.5';
+
+    try { nativeSignalSocket = new WebSocket(url); } catch (error) {
+      console.warn('Could not create native signaling WebSocket:', error);
+      nativeSignalSocket = null;
+      return;
+    }
+
+    nativeSignalSocket.onmessage = function (event) {
+      let message;
+      try { message = JSON.parse(event.data); } catch (error) { return; }
+      if (message.type === 'OPEN') {
+        nativeSignalReady = true;
+        console.info('Native WebRTC signaling channel is ready.');
+        if (nativeSignalHeartbeatTimer !== null) {
+          window.clearInterval(nativeSignalHeartbeatTimer);
+        }
+        nativeSignalHeartbeatTimer = window.setInterval(function () {
+          if (nativeSignalSocket && nativeSignalSocket.readyState === WebSocket.OPEN) {
+            try { nativeSignalSocket.send(JSON.stringify({ type: 'HEARTBEAT' })); } catch (error) {}
+          }
+        }, 5000);
+        while (nativeSignalQueue.length && nativeSignalSocket.readyState === WebSocket.OPEN) {
+          try { nativeSignalSocket.send(JSON.stringify(nativeSignalQueue.shift())); } catch (error) { break; }
+        }
+        launchNativeFallback();
+        return;
+      }
+      if (message.type === 'ID-TAKEN') {
+        nativeSignalDisabled = true;
+        nativeSignalReady = false;
+        console.warn('The native fallback signaling identity is already in use.');
+        if (nativeFallbackPending) failNativeFallbackWait(nativeFallbackPending.targetId);
+        return;
+      }
+      if (message.type === 'ERROR') {
+        console.warn('Native signaling server error:', message.payload);
+        return;
+      }
+      handleNativeSignalingMessage(message);
+    };
+
+    nativeSignalSocket.onerror = function (event) {
+      console.debug('Native signaling WebSocket reported an error:', event);
+    };
+    nativeSignalSocket.onclose = function () {
+      nativeSignalReady = false;
+      if (nativeSignalHeartbeatTimer !== null) {
+        window.clearInterval(nativeSignalHeartbeatTimer);
+        nativeSignalHeartbeatTimer = null;
+      }
+      nativeSignalSocket = null;
+      if (nativeSignalDisabled) return;
+      if (nativeSignalReconnectTimer !== null) window.clearTimeout(nativeSignalReconnectTimer);
+      nativeSignalReconnectTimer = window.setTimeout(function () {
+        nativeSignalReconnectTimer = null;
+        initializeNativeSignaling();
+      }, 2500);
+    };
+  }
+
   function clearConnectionAttemptTimer() {
     if (connectionAttemptTimer !== null) {
       window.clearTimeout(connectionAttemptTimer);
@@ -605,6 +1047,9 @@
   function failPendingConnection(conn, message) {
     if (connection !== conn) return;
     clearConnectionAttemptTimer();
+    clearNativeFallbackWaitTimer();
+    if (conn.isNativeFallback) nativeConnections.delete(conn.nativeConnectionId);
+    nativeFallbackPending = null;
     connection = null;
     connectionRole = null;
     pendingChallenge = null;
@@ -637,11 +1082,15 @@
     let didOpen = false;
     connectionAttemptTimer = window.setTimeout(function () {
       if (connection !== conn || conn.open) return;
-      failPendingConnection(
-        conn,
-        'No direct peer route was established within 30 seconds. The network may block device-to-device traffic.'
-      );
-    }, 30000);
+      if (!conn.isNativeFallback) {
+        startNativeFallbackFromConnection(conn, 'PeerJS route timed out');
+      } else {
+        failPendingConnection(
+          conn,
+          'The independent WebRTC route timed out. The network may block direct traffic and the available relay route.'
+        );
+      }
+    }, conn.isNativeFallback ? 55000 : 25000);
 
     conn.on('iceStateChanged', function (state) {
       if (connection !== conn || conn.open) return;
@@ -649,10 +1098,14 @@
       if (state === 'checking') {
         setConnectionStatus('Finding a network route to your friend…');
       } else if (state === 'failed') {
-        failPendingConnection(
-          conn,
-          'The direct peer connection failed. The network may block device-to-device traffic.'
-        );
+        if (!conn.isNativeFallback) {
+          startNativeFallbackFromConnection(conn, 'PeerJS ICE state failed');
+        } else {
+          failPendingConnection(
+            conn,
+            'The independent WebRTC ICE route failed. The network may block direct traffic and the available relay route.'
+          );
+        }
       }
     });
 
@@ -673,6 +1126,8 @@
       if (connection !== conn) return;
       didOpen = true;
       clearConnectionAttemptTimer();
+      clearNativeFallbackWaitTimer();
+      nativeFallbackPending = null;
       game = new Chess();
       currentPly = 0;
       gameOver = false;
@@ -721,6 +1176,11 @@
     conn.on('close', function () {
       clearConnectionAttemptTimer();
       if (connection !== conn) return;
+      if (!didOpen && !conn.isNativeFallback) {
+        startNativeFallbackFromConnection(conn, 'PeerJS data connection closed before opening');
+        return;
+      }
+      if (conn.isNativeFallback) nativeConnections.delete(conn.nativeConnectionId);
       connection = null;
       connectionRole = null;
       pendingChallenge = null;
@@ -743,14 +1203,18 @@
       console.error('Peer connection error:', error);
       if (connection !== conn) return;
       if (!didOpen) {
-        const message = error && (error.type === 'negotiation-failed' || error.type === 'webrtc') ?
-          'A direct peer connection could not be established. The network may block device-to-device traffic.' :
-          'The connection failed before the game could start. Check the player code and retry.';
-        failPendingConnection(conn, message);
+        if (!conn.isNativeFallback) {
+          startNativeFallbackFromConnection(conn, 'PeerJS connection error before opening');
+        } else {
+          failPendingConnection(
+            conn,
+            'The independent WebRTC route failed before opening. The network may block direct traffic and the available relay route.'
+          );
+        }
       } else {
         setConnectionStatus('The connection encountered a network error. Try reconnecting.', 'error');
       }
-    });
+    });;
   }
 
   function connectToOpponent(rawId) {
@@ -772,6 +1236,9 @@
 
     el.connectError.classList.remove('visible');
     el.toConnectID.removeAttribute('aria-invalid');
+    nativeFallbackAttempted = false;
+    nativeFallbackPending = null;
+    clearNativeFallbackWaitTimer();
     el.connectButton.disabled = true;
     setConnectionStatus('Sending your invite to ' + targetId + '…');
     const conn = peer.connect(targetId, { reliable: true });
@@ -2056,11 +2523,19 @@
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun2.l.google.com:19302' },
-    { urls: 'stun:stun.cloudflare.com:3478' }
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    {
+      urls: [
+        'turn:eu-0.turn.peerjs.com:3478',
+        'turn:us-0.turn.peerjs.com:3478'
+      ],
+      username: 'peerjs',
+      credential: 'peerjsp'
+    }
   ];
 
   function getIceConfiguration() {
-    console.info('Remote Chess network mode: automatic LAN + multi-STUN ICE discovery.');
+    console.info('Remote Chess network mode: automatic LAN + multi-STUN + TURN route discovery.');
     return {
       mode: 'automatic-direct',
       config: {
@@ -2105,12 +2580,13 @@
         protocol: local.protocol || remote.protocol || 'unknown'
       };
       console.info('Remote Chess selected direct ICE route:', route);
-      setConnectionStatus(
-        route.localCandidate === 'host' && route.remoteCandidate === 'host' ?
+      const usedRelay = route.localCandidate === 'relay' || route.remoteCandidate === 'relay';
+      const routeMessage = usedRelay ?
+        'Connected through a TURN relay.' :
+        (route.localCandidate === 'host' && route.remoteCandidate === 'host' ?
           'Connected directly over your local network.' :
-          'Connected directly peer-to-peer.',
-        'success'
-      );
+          'Connected directly peer-to-peer.');
+      setConnectionStatus(routeMessage, 'success');
     } catch (error) {
       console.debug('Could not inspect the selected ICE route:', error.message);
     }
@@ -2181,10 +2657,15 @@
     });
 
     peer.on('connection', function (conn) {
-      if (connection && connection.open) {
+      if (connection && (connection.open || connection.isNativeFallback)) {
         conn.close();
         return;
       }
+      if (nativeFallbackPending && nativeFallbackPending.targetId === conn.peer) {
+        conn.close();
+        return;
+      }
+      nativeFallbackAttempted = false;
       attachConnection(conn, 'incoming');
     });
 
@@ -2215,7 +2696,11 @@
       const message = messages[error.type] || 'Something went wrong while connecting. Please try again.';
       if (connection && !connection.open &&
           ['peer-unavailable', 'network', 'socket-error', 'webrtc'].includes(error.type)) {
-        failPendingConnection(connection, message);
+        if (error.type === 'webrtc') {
+          startNativeFallbackFromConnection(connection, 'PeerJS provider WebRTC error');
+        } else {
+          failPendingConnection(connection, message);
+        }
         return;
       }
       setConnectionStatus(message, 'error');
@@ -2223,7 +2708,15 @@
     });
   }
 
+  initializeNativeSignaling();
   initializePeer();
+
+  window.addEventListener('beforeunload', function () {
+    nativeSignalDisabled = true;
+    if (nativeSignalReconnectTimer !== null) window.clearTimeout(nativeSignalReconnectTimer);
+    if (nativeSignalHeartbeatTimer !== null) window.clearInterval(nativeSignalHeartbeatTimer);
+    try { if (nativeSignalSocket) nativeSignalSocket.close(); } catch (error) {}
+  });
 
   window.addEventListener('resize', function () {
     if (board) board.resize();
