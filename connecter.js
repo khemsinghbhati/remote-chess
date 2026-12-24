@@ -759,7 +759,7 @@
         return packet && packet.type === 'move' &&
           packet.gameId === snapshot.gameId &&
           Number.isInteger(packet.ply) &&
-          packet.ply >= 1 && packet.ply <= snapshot.currentPly &&
+          packet.ply === snapshot.currentPly &&
           packet.moveId === snapshot.gameId + ':' + packet.ply &&
           typeof packet.from === 'string' && /^[a-h][1-8]$/.test(packet.from) &&
           typeof packet.to === 'string' && /^[a-h][1-8]$/.test(packet.to) &&
@@ -769,7 +769,8 @@
           Number.isFinite(packet.clockState.whiteMs) &&
           Number.isFinite(packet.clockState.blackMs) &&
           packet.clockState.whiteMs >= 0 && packet.clockState.blackMs >= 0 &&
-          (packet.clockState.activeColor === 'w' || packet.clockState.activeColor === 'b');
+          (packet.clockState.activeColor === 'w' || packet.clockState.activeColor === 'b') &&
+          (!clock.enabled || packet.clockState.activeColor === (packet.ply % 2 === 1 ? 'b' : 'w'));
       }).slice(0, 30) : [];
 
     return {
