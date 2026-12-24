@@ -696,7 +696,7 @@
         };
         pendingChallenge = offer;
         setConnectionStatus('Challenge sent to ' + opponentId + '. Waiting for acceptance…', 'ready');
-        pingAndBounce(el.connectButton);
+        bounceElement(el.connectButton);
         sendPacket({
           type: 'challenge',
           protocol: 3,
@@ -915,6 +915,7 @@
       case 'draw-decline':
         drawOfferSent = false;
         el.drawButton.disabled = gameOver;
+        pingAndBounce(el.drawButton);
         addChatMessage('Remote Chess', 'Your draw offer was declined.', 'system');
         showToast('Your friend wants to keep playing.');
         break;
@@ -949,8 +950,8 @@
         if (gameOver && packet.requestId === pendingRematchId && pendingRematchConfig) {
           const config = pendingRematchConfig;
           pendingRematchConfig = null;
-          pingAndBounce(el.boardGameOverlay);
           startRematch(packet.requestId, config.requesterColour, config.timeControl);
+          pingAndBounce(el.turnCard);
         }
         break;
 
@@ -1766,7 +1767,7 @@
       protocol: 3,
       challengeId: challenge.id
     })) return;
-    pingAndBounce(el.turnCard);
+    bounceElement(el.turnCard);
     sendPacket({ type: 'ready', protocol: 3 });
   }
 
@@ -1781,12 +1782,13 @@
     el.incomingChallengePrompt.hidden = true;
     el.connectButton.disabled = false;
     setConnectionStatus('You declined the challenge.', 'error');
-    pingAndBounce(el.connectButton);
+    bounceElement(el.connectButton);
     declinedConnection.close();
   }
 
   function requestRematch() {
     if (!gameOver || pendingRematchId) return;
+    bounceElement(el.rematchSetupPanel);
     rematchTimeControl = {
       minutes: selectedTimeControl.minutes,
       increment: selectedTimeControl.increment
@@ -1801,6 +1803,7 @@
     if (pendingRematchId) return;
     el.rematchSetupPanel.hidden = true;
     el.rematchButton.hidden = false;
+    bounceElement(el.rematchButton);
   }
 
   function sendRematchRequest() {
@@ -1822,7 +1825,7 @@
       el.rematchSetupPanel.hidden = true;
       el.rematchButton.disabled = true;
       el.rematchStatus.textContent = 'Waiting for your friend…';
-      pingAndBounce(el.rematchStatus);
+      bounceElement(el.rematchStatus);
       addChatMessage('Remote Chess', 'You asked for a rematch.', 'system');
     } else {
       pendingRematchId = null;
@@ -1836,11 +1839,11 @@
     const requestId = incomingRematchId;
     const config = incomingRematchConfig;
     if (!sendPacket({ type: 'rematch-accept', requestId: requestId })) return;
-    pingAndBounce(el.rematchPrompt);
     incomingRematchId = null;
     incomingRematchConfig = null;
     el.rematchPrompt.hidden = true;
     startRematch(requestId, otherColour(config.requesterColour), config.timeControl);
+    bounceElement(el.turnCard);
   }
 
   function declineRematch() {
