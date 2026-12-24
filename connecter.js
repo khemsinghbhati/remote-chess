@@ -3840,6 +3840,7 @@
     el.abandonSavedGameButton.hidden = true;
     el.gameOverTitle.textContent = winner === 'draw' ? 'A friendly draw!' : (winner === myColour ? 'You did it!' : 'Good game!');
     el.gameOverMessage.textContent = message;
+    el.moveCount.textContent = 'Move ' + Math.max(1, Math.ceil(currentPly / 2));
     el.boardHint.textContent = 'That was a good game. Fancy another?';
     el.rematchButton.disabled = false;
     el.rematchStatus.textContent = '';
