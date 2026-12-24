@@ -216,6 +216,33 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .you-tag { background: #eaf2e8; color: var(--green); }
 .board-frame { width: min(100%, 680px); margin: 12px auto; padding: 8px; border: 1px solid #e9e2d5; border-radius: 16px; background: #fffaf0; box-shadow: inset 0 0 0 3px rgba(255,255,255,.85); }
 #myBoard { width: 100%; }
+/* Chessboard.js layout fallback: keep the 8x8 board intact even if its CDN stylesheet is unavailable. */
+#myBoard .board-b72b1 { width: 100%; border: 0; box-sizing: border-box; }
+#myBoard .square-55d63 {
+  float: left;
+  position: relative;
+  display: block;
+  width: 12.5%;
+  height: 0;
+  padding-bottom: 12.5%;
+  box-sizing: border-box;
+}
+#myBoard .piece-417db {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  object-fit: contain;
+  z-index: 1;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+#myBoard .notation-322f9 { position: absolute; z-index: 2; font-size: clamp(7px, 1.2vw, 11px); line-height: 1; }
+#myBoard .alpha-d2270 { bottom: 2px; left: 3px; }
+#myBoard .numeric-fc462 { top: 2px; right: 3px; }
+#myBoard .clearfix-7da63::after { content: ""; display: table; clear: both; }
 #myBoard .white-1e1d7 { background: #f7eedf !important; }
 #myBoard .black-3c85d { background: #a9c3ac !important; }
 #myBoard .square-55d63 { transition: background-color .12s ease; }
