@@ -126,6 +126,7 @@
     viewBoardButton: document.getElementById('viewBoardButton'),
     showResultButton: document.getElementById('showResultButton'),
     backToRoomButton: document.getElementById('backToRoomButton'),
+    resetRoomButton: document.getElementById('resetRoomButton'),
     abandonSavedGameButton: document.getElementById('abandonSavedGameButton'),
     rematchButton: document.getElementById('rematchButton'),
     rematchStatus: document.getElementById('rematchStatus'),
@@ -136,6 +137,7 @@
   };
 
   let peer = null;
+  let isRoomResetting = false;
   let connection = null;
   let connectionRole = null;
   let pendingChallenge = null;
@@ -1348,6 +1350,98 @@
     showToast('The saved game was abandoned. You are back in your room.');
   }
 
+  function resetRoomAndReturnHome() {
+    if (isRoomResetting) return;
+    if (!window.confirm(
+      'Reset this room, disconnect from your friend, generate a new player code, and return to the home screen?'
+    )) return;
+
+    isRoomResetting = true;
+    if (el.resetRoomButton) {
+      el.resetRoomButton.disabled = true;
+      el.resetRoomButton.setAttribute('aria-busy', 'true');
+    }
+
+    const oldPlayerId = playerId;
+    const oldConnection = connection;
+    const oldPeer = peer;
+
+    // Notify an active opponent before disconnecting so their saved match is
+    // cleared too; this is a room reset, not a resignation or a chess result.
+    if (oldConnection && oldConnection.open && gameId) {
+      sendPacket({ type: 'room-reset', gameId: gameId });
+    }
+
+    gameStarted = false;
+    gameOver = true;
+    GameClock.stop();
+    cancelActiveBoardInteractions();
+    clearConnectionAttemptTimer();
+    clearNativeFallbackWaitTimer();
+    stopSessionPersistence();
+    stopMoveRetryLoop();
+    stopResumeRetryLoop();
+
+    if (peerStartupTimer !== null) {
+      window.clearTimeout(peerStartupTimer);
+      peerStartupTimer = null;
+    }
+    if (automaticReconnectTimer !== null) {
+      window.clearTimeout(automaticReconnectTimer);
+      automaticReconnectTimer = null;
+    }
+    if (nativeSignalReconnectTimer !== null) {
+      window.clearTimeout(nativeSignalReconnectTimer);
+      nativeSignalReconnectTimer = null;
+    }
+    if (nativeSignalHeartbeatTimer !== null) {
+      window.clearInterval(nativeSignalHeartbeatTimer);
+      nativeSignalHeartbeatTimer = null;
+    }
+
+    // Detach global references before closing transports so their close
+    // callbacks cannot restart recovery for the room being abandoned.
+    connection = null;
+    connectionRole = null;
+    peer = null;
+    nativeSignalDisabled = true;
+    nativeSignalReady = false;
+    nativeSignalQueue = [];
+    nativeFallbackPending = null;
+    nativeFallbackAttempted = false;
+
+    const oldSignalSocket = nativeSignalSocket;
+    nativeSignalSocket = null;
+
+    // Clear all game data under the old identity before generating the new one.
+    clearActiveGameSession();
+    storageRemove('myID');
+    storageRemove('remoteChessFreshRoomCode');
+
+    let nextPlayerId = generateShortPlayerId();
+    while (nextPlayerId === oldPlayerId) nextPlayerId = generateShortPlayerId();
+    playerId = nextPlayerId;
+    GAME_SESSION_STORAGE_KEY = 'remoteChessGame:' + nextPlayerId;
+    storageRemove(GAME_SESSION_STORAGE_KEY);
+
+    // The home page can show this code immediately. PeerJS will claim it when
+    // the user opens the room; an ID collision is handled by auto-allocation.
+    if (storageSet('myID', nextPlayerId)) {
+      storageSet('remoteChessFreshRoomCode', nextPlayerId);
+    }
+
+    window.setTimeout(function () {
+      try { if (oldConnection) oldConnection.close(); } catch (error) {}
+      nativeConnections.forEach(function (nativeConnection) {
+        try { nativeConnection.close(); } catch (error) {}
+      });
+      nativeConnections.clear();
+      try { if (oldSignalSocket) oldSignalSocket.close(); } catch (error) {}
+      try { if (oldPeer) oldPeer.destroy(); } catch (error) {}
+      window.location.assign('index.html');
+    }, oldConnection && oldConnection.open ? 180 : 0);
+  }
+
   function setConnectedUi(isLiveConnection) {
     showGameView();
     el.opponentLabel.textContent = opponentId || 'Opponent';
@@ -2266,6 +2360,22 @@
     }
 
     switch (packet.type) {
+      case 'room-reset': {
+        if (packet.gameId && packet.gameId === gameId) {
+          const resetConnection = connection;
+          connection = null;
+          connectionRole = null;
+          resetMatchForRoom();
+          setConnectionStatus('Your friend reset their room. Your saved game has been cleared.', 'error');
+          if (resetConnection) {
+            window.setTimeout(function () {
+              try { resetConnection.close(); } catch (error) {}
+            }, 0);
+          }
+        }
+        break;
+      }
+
       case 'hello':
         setConnectionStatus('The other browser is using an older version. Refresh both pages before connecting.', 'error');
         if (connection) {
@@ -4341,6 +4451,7 @@
   el.viewBoardButton.addEventListener('click', showFinalBoard);
   el.showResultButton.addEventListener('click', showGameResult);
   el.backToRoomButton.addEventListener('click', backToRoom);
+  el.resetRoomButton.addEventListener('click', resetRoomAndReturnHome);
   el.abandonSavedGameButton.addEventListener('click', leaveSavedGame);
   el.sendRematchButton.addEventListener('click', sendRematchRequest);
   el.cancelRematchSetupButton.addEventListener('click', cancelRematchSetup);
@@ -4524,7 +4635,7 @@
 
     const network = getIceConfiguration();
     setConnectionStatus('Opening your room and preparing automatic network discovery…');
-    const needsAutomaticPlayerId = !playerId;
+    const needsAutomaticPlayerId = !playerId || storageGet('remoteChessFreshRoomCode') === playerId;
     const requestedPlayerId = playerId || generateShortPlayerId();
     peer = new Peer(requestedPlayerId, {
       debug: 2,
@@ -4538,6 +4649,7 @@
     }, 15000);
 
     peer.on('open', function (id) {
+      if (isRoomResetting) return;
       window.clearTimeout(peerStartupTimer);
       peerStartupTimer = null;
 
@@ -4549,6 +4661,9 @@
         }
         playerId = id;
         GAME_SESSION_STORAGE_KEY = 'remoteChessGame:' + playerId;
+        nativeSignalDisabled = false;
+        storageRemove('remoteChessFreshRoomCode');
+        playerIdAllocationAttempts = 0;
         try {
           storageSet('myID', playerId);
         } catch (error) {
@@ -4590,6 +4705,10 @@
     });
 
     peer.on('connection', function (conn) {
+      if (isRoomResetting) {
+        try { conn.close(); } catch (error) {}
+        return;
+      }
       // Opening a connection from someone else would clear the unfinished game.
       if (gameId && gameStarted && !gameOver && conn.peer !== opponentId) {
         conn.close();
@@ -4645,6 +4764,7 @@
     });
 
     peer.on('error', function (error) {
+      if (isRoomResetting) return;
       console.error('PeerJS error:', error);
       if (!connection && !incomingChallenge && !pendingChallenge) {
         el.connectButton.disabled = false;
@@ -4666,6 +4786,24 @@
         playerIdAllocationAttempts += 1;
         if (playerIdAllocationAttempts <= 20) {
           setConnectionStatus('That short code is already taken. Generating another available code…');
+          playerId = '';
+          storageRemove('myID');
+          storageRemove('remoteChessFreshRoomCode');
+          GAME_SESSION_STORAGE_KEY = '';
+          nativeSignalDisabled = true;
+          nativeSignalReady = false;
+          nativeSignalQueue = [];
+          if (nativeSignalReconnectTimer !== null) {
+            window.clearTimeout(nativeSignalReconnectTimer);
+            nativeSignalReconnectTimer = null;
+          }
+          if (nativeSignalHeartbeatTimer !== null) {
+            window.clearInterval(nativeSignalHeartbeatTimer);
+            nativeSignalHeartbeatTimer = null;
+          }
+          const staleSignalSocket = nativeSignalSocket;
+          nativeSignalSocket = null;
+          try { if (staleSignalSocket) staleSignalSocket.close(); } catch (socketError) {}
           try { peer.destroy(); } catch (destroyError) {}
           window.setTimeout(initializePeer, 150 + playerIdAllocationAttempts * 50);
           return;
