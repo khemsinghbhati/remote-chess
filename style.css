@@ -488,3 +488,28 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   .chess-clock { min-width: 72px; min-height: 34px; font-size: .94rem; padding-inline: 8px; }
   .player-tag { display: none; }
 }
+
+
+/* Challenge colour preferences and rematch setup */
+.colour-choice { display: grid; gap: 7px; margin: 14px 0; }
+.colour-choice label { margin: 0; color: #55594f; font-size: .8rem; font-weight: 700; }
+.colour-select {
+  width: min(100%, 260px); min-height: 41px; padding: 0 12px;
+  border: 1px solid #e5e0d5; border-radius: 11px;
+  background: #fffdf8; color: var(--ink); font: inherit; font-size: .84rem;
+}
+.colour-select:focus { outline: 3px solid rgba(84, 125, 101, .2); border-color: #a5c5ac; }
+.challenge-prompt { margin-top: 20px; }
+.rematch-setup-panel {
+  margin-top: 14px; padding: 15px; border: 1px solid #e8e4d8;
+  border-radius: 15px; background: #fdfbf5; text-align: left;
+}
+.rematch-setup-panel h3 {
+  margin: 0 0 8px; color: var(--green-dark);
+  font: 600 1rem "Fredoka", sans-serif;
+}
+.rematch-setup-panel .colour-choice { margin-top: 8px; }
+.rematch-setup-panel .time-presets { margin-top: 12px; }
+.rematch-setup-panel .time-setup-footer { justify-content: flex-start; margin: 10px 0; }
+.rematch-setup-actions { margin-top: 12px; }
+#rematchCustomTimeFields { align-items: end; }
