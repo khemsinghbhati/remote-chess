@@ -1118,7 +1118,7 @@
     }, Number.isFinite(delay) ? delay : 1200);
   }
 
-  function enqueueReliableMove(packet) {
+  function enqueueReliableMove(packet, persist) {
     if (!gameId) {
       sendPacket(packet);
       return;
@@ -1132,7 +1132,7 @@
       return pending.moveId === reliablePacket.moveId;
     });
     if (!existing) pendingMovePackets.push(reliablePacket);
-    persistGameSession();
+    if (persist !== false) persistGameSession();
     flushPendingMovePackets();
     startMoveRetryLoop();
   }
@@ -2099,17 +2099,24 @@
 
       case 'timeout':
         if (gameStarted && !gameOver && packet.gameId === gameId &&
-            (packet.losingColor === 'w' || packet.losingColor === 'b')) {
+            GameClock.isEnabled() &&
+            (packet.losingColor === 'w' || packet.losingColor === 'b') &&
+            game.turn() === packet.losingColor) {
+          GameClock.setExpired(packet.losingColor);
           finishOnTimeout(packet.losingColor, false);
         }
         break;
 
       case 'game-end': {
+        if (gameOver || !gameStarted || packet.gameId !== gameId) break;
         const terminal = getTerminalResult();
-        if (!gameOver && gameStarted && packet.gameId === gameId && terminal &&
-            ['white', 'black', 'draw'].includes(packet.winner) &&
+        if (!terminal) {
+          sendPacket({ type: 'sync-request', gameId: gameId });
+        } else if (['white', 'black', 'draw'].includes(packet.winner) &&
             packet.winner === terminal.winner) {
-          finishGame(packet.winner, safeText(packet.message, 300) || terminal.message, false);
+          finishGame(packet.winner, safeText(packet.message, 300) || terminal.message, false, true);
+        } else {
+          sendPacket({ type: 'sync-request', gameId: gameId });
         }
         break;
       }
@@ -2267,7 +2274,6 @@
       sendPacket({ type: 'sync-request', gameId: gameId });
       return;
     }
-
     if (!Number.isInteger(packet.ply) || packet.ply < 1 ||
         packet.moveId !== gameId + ':' + packet.ply) {
       gameSyncReady = false;
@@ -2275,85 +2281,75 @@
       return;
     }
 
-    // A retry may arrive after the move was already applied. Confirm it again,
-    // but never apply the same ply twice.
     if (packet.ply <= currentPly) {
       const knownMove = game.history({ verbose: true })[packet.ply - 1];
-      const matchesKnownMove = knownMove &&
-        knownMove.from === packet.from &&
+      const matchesKnownMove = knownMove && knownMove.from === packet.from &&
         knownMove.to === packet.to &&
         (!knownMove.promotion || knownMove.promotion === packet.promotion);
-      if (matchesKnownMove && packet.moveId) {
-        // Finished games are not persisted, but their final move must still be acknowledged.
-        if (!gameOver && !persistGameSession()) return;
-        sendPacket({
-          type: 'move-ack',
-          gameId: gameId,
-          moveId: packet.moveId,
-          ply: packet.ply
-        });
-      } else if (!matchesKnownMove) {
+      if (matchesKnownMove) {
+        if (!gameOver) persistGameSession();
+        sendPacket({ type: 'move-ack', gameId: gameId, moveId: packet.moveId, ply: packet.ply });
+      } else {
         sendPacket({ type: 'sync-request', gameId: gameId });
       }
       return;
     }
 
-    // A duplicate of the final move still needs an acknowledgement after
-    // the position has ended the game.
     if (gameOver || !gameStarted) return;
-
-    const expectedPly = currentPly + 1;
-    if (packet.ply !== expectedPly ||
+    if (packet.ply !== currentPly + 1 ||
         game.turn() !== sideCode(otherColour(myColour))) {
       gameSyncReady = false;
       sendPacket({ type: 'sync-request', gameId: gameId });
       return;
     }
 
-    // Wall-clock timestamps are local-device data; use the peer's clock snapshot as sent.
-    const remoteClock = packet.clockState;
-    if (GameClock.isEnabled() &&
-        (!GameClock.canApplyRemoteState(remoteClock) ||
-          remoteClock.activeColor !== sideCode(myColour))) {
-      gameSyncReady = false;
-      sendPacket({ type: 'sync-request', gameId: gameId });
-      return;
-    }
+    cancelActiveBoardInteractions();
     const move = game.move({ from: packet.from, to: packet.to, promotion: packet.promotion });
     if (!move) {
       gameSyncReady = false;
       sendPacket({ type: 'sync-request', gameId: gameId });
       return;
     }
-    if (GameClock.isEnabled() && !GameClock.applyRemoteState(remoteClock)) {
-      game.undo();
-      gameSyncReady = false;
-      sendPacket({ type: 'sync-request', gameId: gameId });
-      return;
+
+    const terminal = getTerminalResult();
+    const remoteClock = packet.clockState;
+    if (GameClock.isEnabled()) {
+      const clockValid = GameClock.canApplyRemoteState(remoteClock) &&
+        remoteClock.activeColor === sideCode(myColour);
+      if (!clockValid && !terminal) {
+        game.undo();
+        gameSyncReady = false;
+        sendPacket({ type: 'sync-request', gameId: gameId });
+        return;
+      }
+      if (clockValid) {
+        if (terminal) GameClock.applyFrozenState(remoteClock);
+        else GameClock.applyRemoteState(remoteClock);
+      } else {
+        GameClock.stop();
+      }
     }
 
     currentPly += 1;
     gameSyncReady = true;
     stopResumeRetryLoop();
-    SoundFX.playMove(move, game.in_check());
+    pendingMovePackets = pendingMovePackets.filter(function (pending) {
+      return pending.ply >= packet.ply;
+    });
     lastMove = { from: move.from, to: move.to };
     selectedSquare = null;
+    SoundFX.playMove(move, !terminal && game.in_check());
+    addChatMessage('Remote Chess', (opponentId || 'Your friend') + ' played ' + move.san + '.', 'system');
     if (board) setBoardPosition(game.fen());
     updateHighlights();
     updateGameUi();
-    addChatMessage('Remote Chess', (opponentId || 'Your friend') + ' played ' + move.san + '.', 'system');
 
-    // Active positions are acknowledged only after persistence; the terminal
-    // position is intentionally ephemeral, so acknowledge it from memory.
-    const stored = gameOver || persistGameSession();
-    if (stored && packet.moveId) {
-      sendPacket({
-        type: 'move-ack',
-        gameId: gameId,
-        moveId: packet.moveId,
-        ply: packet.ply
-      });
+    if (!gameOver) {
+      const stored = persistGameSession();
+      if (!stored) console.warn('Move was applied but local recovery storage is unavailable.');
     }
+    sendPacket({ type: 'move-ack', gameId: gameId, moveId: packet.moveId, ply: packet.ply });
+
     if (gameStarted && !gameOver) {
       startSessionPersistence();
       tryExecutePendingPremove();
@@ -2649,13 +2645,20 @@
     // Allow selecting a friendly piece on either turn. On the opponent's turn,
     // the destination is queued as a premove rather than sent immediately.
     if (!selectedSquare) {
-      if (!isPlayersTurn() && pendingPremove && pendingPremove.from === square) {
+      if (!isPlayersTurn() && pendingPremove &&
+          (pendingPremove.from === square || pendingPremove.to === square)) {
         pendingPremove = null;
         updateHighlights();
         el.boardHint.textContent = 'Premove cancelled.';
         return;
       }
-      if (piece && piece.color === sideCode(myColour)) selectSquare(square);
+      if (piece && piece.color === sideCode(myColour)) {
+        if (isPlayersTurn() && game.moves({ square: square }).length === 0) {
+          showToast('That piece has no legal move in this position.');
+          return;
+        }
+        selectSquare(square);
+      }
       return;
     }
 
@@ -2707,6 +2710,7 @@
     const move = playMove(premove.from, premove.to, false);
     promotionChoice = previousPromotion;
     if (!move) {
+      if (gameOver || !isPlayersTurn()) return false;
       updateHighlights();
       el.boardHint.textContent = 'Premove could not be played. It was not legal in the new position.';
       showToast('Your premove was not legal after your friend’s move.');
@@ -3153,23 +3157,26 @@
   function playMove(from, to, fromDrag) {
     if (!isPlayersTurn()) return null;
     GameClock.tick();
-    if (gameOver) return null;
-
+    if (gameOver || !gameStarted) return null;
     const move = game.move({ from: from, to: to, promotion: promotionChoice });
     if (!move) return null;
-
     const clockState = GameClock.completeMove(move.color);
     if (GameClock.isEnabled() && !clockState) {
       game.undo();
       sendPacket({ type: 'sync-request', gameId: gameId });
       return null;
     }
-
+    const terminal = getTerminalResult();
     currentPly += 1;
     pendingPremove = null;
     lastMove = { from: move.from, to: move.to };
     selectedSquare = null;
     clearHoverHighlights();
+    if (incomingDrawOffer) {
+      sendPacket({ type: 'draw-decline', gameId: gameId });
+      incomingDrawOffer = false;
+      el.drawPrompt.hidden = true;
+    }
     enqueueReliableMove({
       type: 'move',
       from: move.from,
@@ -3177,12 +3184,12 @@
       promotion: move.promotion || promotionChoice,
       ply: currentPly,
       clockState: clockState
-    });
-    SoundFX.playMove(move, game.in_check());
+    }, !terminal);
+    SoundFX.playMove(move, !terminal && game.in_check());
     if (!fromDrag && board) setBoardPosition(game.fen());
     updateHighlights();
-    updateGameUi();
     addChatMessage('Remote Chess', 'You played ' + move.san + '.', 'system');
+    updateGameUi();
     return move;
   }
 
@@ -3279,8 +3286,8 @@
 
   function updateGameUi() {
     renderMoveList();
-    const moveNumber = Math.floor(currentPly / 2) + 1;
-    el.moveCount.textContent = 'Move ' + moveNumber;
+    const moveNumber = Math.max(1, Math.ceil(currentPly / 2));
+    el.moveCount.textContent = gameOver ? 'Game over' : 'Move ' + moveNumber;
 
     if (gameOver) {
       updateControlAvailability();
@@ -3293,12 +3300,15 @@
       GameClock.render();
       return;
     }
-    el.boardHint.textContent = 'Last move is highlighted on the board.';
+    el.boardHint.textContent = pendingPremove ?
+      'Premove queued: ' + pendingPremove.from + ' → ' + pendingPremove.to +
+        '. It will play automatically if legal. Tap either marked square to cancel.' :
+      'Last move is highlighted on the board.';
     updateControlAvailability();
     GameClock.render();
 
     const terminal = getTerminalResult();
-    if (terminal) finishGame(terminal.winner, terminal.message, true);
+    if (terminal) finishGame(terminal.winner, terminal.message, true, true);
   }
 
   function getTerminalResult() {
@@ -3337,7 +3347,7 @@
     if (sendButton) sendButton.disabled = chatUnavailable;
   }
 
-  function finishGame(winner, message, notifyPeer) {
+  function finishGame(winner, message, notifyPeer, preserveFinalMove) {
     if (gameOver) return;
     if (notifyPeer && connection && connection.open && gameId) {
       sendPacket({
@@ -3367,12 +3377,28 @@
       if (GAME_SESSION_STORAGE_KEY) storageRemove(GAME_SESSION_STORAGE_KEY);
     } catch (error) {}
     savedGameSession = null;
-    if (!connection || !connection.open) {
+    if (preserveFinalMove && connection && connection.open) {
+      pendingMovePackets = pendingMovePackets.filter(function (packet) {
+        return packet.gameId === gameId && packet.ply === currentPly;
+      });
+      if (pendingMovePackets.length) startMoveRetryLoop();
+      else stopMoveRetryLoop();
+    } else {
       stopMoveRetryLoop();
       pendingMovePackets = [];
     }
+    drawOfferSent = false;
+    incomingDrawOffer = false;
     el.drawPrompt.hidden = true;
     el.rematchPrompt.hidden = true;
+    el.rematchButton.hidden = false;
+    el.rematchSetupPanel.hidden = true;
+    el.rematchCustomTimeFields.hidden = true;
+    el.rematchCustomTimeError.classList.remove('visible');
+    pendingRematchId = null;
+    pendingRematchConfig = null;
+    incomingRematchId = null;
+    incomingRematchConfig = null;
     el.gameLayout.classList.add('game-over');
     el.gameOverCard.hidden = false;
     el.boardGameOverlay.hidden = false;
