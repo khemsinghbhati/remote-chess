@@ -61,6 +61,14 @@
             </div>
             <span class="time-setup-icon" aria-hidden="true">⏱</span>
           </div>
+          <div class="colour-choice">
+            <label for="preferredColour">Preferred colour</label>
+            <select id="preferredColour" class="colour-select">
+              <option value="white">White</option>
+              <option value="black">Black</option>
+              <option value="random">Random</option>
+            </select>
+          </div>
           <div class="time-presets" role="group" aria-label="Preset chess time controls">
             <button class="preset-button" type="button" data-min="1" data-inc="0">1 + 0</button>
             <button class="preset-button active" type="button" data-min="3" data-inc="2" aria-pressed="true">3 + 2</button>
@@ -82,7 +90,7 @@
           </div>
           <div class="time-setup-footer">
             <span id="selectedTimeLabel">Selected: 3 minutes + 2 seconds per move</span>
-            <span class="time-setup-note">The player who sends the invite chooses for both players.</span>
+            <span class="time-setup-note">These settings will be included with your challenge.</span>
           </div>
         </section>
 
@@ -96,9 +104,17 @@
           <p class="field-help" id="connectError" role="alert">Enter a valid code with 3–24 letters, numbers, hyphens or underscores.</p>
         </form>
 
+        <div class="prompt-card challenge-prompt" id="incomingChallengePrompt" hidden>
+          <p><strong id="incomingChallengeTitle">A friend wants to play.</strong><br><span id="incomingChallengeDetails"></span></p>
+          <div class="prompt-actions">
+            <button class="button button-primary button-small" id="acceptChallengeButton" type="button">Accept challenge</button>
+            <button class="button button-quiet button-small" id="declineChallengeButton" type="button">Decline</button>
+          </div>
+        </div>
+
         <div class="connect-hint">
           <span class="hint-icon" aria-hidden="true">☀</span>
-          <p><strong>How to start:</strong> one player enters the other's code. The player who sends the invite gets White; colours switch after each rematch.</p>
+          <p><strong>How to start:</strong> send a challenge to a friend's player code. They can accept or decline it.</p>
         </div>
         <p class="connection-message" id="connectionStatus" role="status" aria-live="polite">Getting your room ready…</p>
       </section>
@@ -139,7 +155,6 @@
               <span id="moveCount">Move 1</span>
               <span class="board-foot-note"><i></i> <span id="boardHint">Tap a piece, then a square to move.</span></span>
             </div>
-            <p class="board-annotation-hint">Right-click a square to mark it · Right-drag between squares to draw an arrow.</p>
 
             <div class="promotion-panel" id="promotionPanel">
               <span>Promote your pawn to:</span>
@@ -168,10 +183,10 @@
                 </div>
               </div>
               <div class="prompt-card" id="rematchPrompt" hidden>
-                <p><strong>Your friend wants a rematch!</strong><br>Fancy another round?</p>
+                <p><strong>Your friend wants a rematch!</strong><br><span id="rematchDetails"></span></p>
                 <div class="prompt-actions">
-                  <button class="button button-primary button-small" id="acceptRematchButton" type="button">Let's go</button>
-                  <button class="button button-quiet button-small" id="declineRematchButton" type="button">Maybe later</button>
+                  <button class="button button-primary button-small" id="acceptRematchButton" type="button">Accept rematch</button>
+                  <button class="button button-quiet button-small" id="declineRematchButton" type="button">Decline</button>
                 </div>
               </div>
               <div class="game-over-card" id="gameOverCard" hidden>
@@ -179,6 +194,43 @@
                 <strong id="gameOverTitle">Game over</strong>
                 <p id="gameOverMessage">That was a lovely game.</p>
                 <button class="button button-primary button-full" id="rematchButton" type="button">Play another?</button>
+                <div class="rematch-setup-panel" id="rematchSetupPanel" hidden>
+                  <h3>Set up the next game</h3>
+                  <div class="colour-choice">
+                    <label for="rematchColourPreference">Preferred colour</label>
+                    <select id="rematchColourPreference" class="colour-select">
+                      <option value="white">White</option>
+                      <option value="black">Black</option>
+                      <option value="random">Random</option>
+                    </select>
+                  </div>
+                  <div class="time-presets" role="group" aria-label="Rematch time controls">
+                    <button class="preset-button" type="button" data-rematch-min="1" data-rematch-inc="0">1 + 0</button>
+                    <button class="preset-button active" type="button" data-rematch-min="3" data-rematch-inc="2" aria-pressed="true">3 + 2</button>
+                    <button class="preset-button" type="button" data-rematch-min="5" data-rematch-inc="0">5 + 0</button>
+                    <button class="preset-button" type="button" data-rematch-min="10" data-rematch-inc="0">10 + 0</button>
+                    <button class="preset-button" type="button" data-rematch-min="15" data-rematch-inc="10">15 + 10</button>
+                    <button class="preset-button" type="button" data-rematch-min="0" data-rematch-inc="0">No clock</button>
+                    <button class="preset-button custom-preset-button" id="rematchCustomTimeButton" type="button" aria-pressed="false">Custom</button>
+                  </div>
+                  <div class="custom-time-fields" id="rematchCustomTimeFields" hidden>
+                    <label>Minutes
+                      <input id="rematchCustomMinutes" type="number" min="1" max="180" step="1" value="5" inputmode="numeric">
+                    </label>
+                    <label>Increment (seconds)
+                      <input id="rematchCustomIncrement" type="number" min="0" max="60" step="1" value="3" inputmode="numeric">
+                    </label>
+                    <button class="button button-soft button-small" id="rematchApplyCustomTime" type="button">Apply custom time</button>
+                    <p class="field-help" id="rematchCustomTimeError" role="alert">Choose 1–180 minutes and an increment from 0–60 seconds.</p>
+                  </div>
+                  <div class="time-setup-footer">
+                    <span id="rematchSelectedTimeLabel">Selected: 3 minutes + 2 seconds per move</span>
+                  </div>
+                  <div class="prompt-actions rematch-setup-actions">
+                    <button class="button button-primary button-small" id="sendRematchButton" type="button">Send rematch offer</button>
+                    <button class="button button-quiet button-small" id="cancelRematchSetupButton" type="button">Cancel</button>
+                  </div>
+                </div>
                 <p class="rematch-status" id="rematchStatus" aria-live="polite"></p>
               </div>
             </section>
