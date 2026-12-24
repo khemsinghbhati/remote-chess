@@ -17,7 +17,7 @@ To publish it, enable GitHub Pages once in **Settings → Pages → Build and de
 - Pawn promotion, check highlighting, checkmate and draw detection.
 - In-game chat, draw offers, resignation and rematches.
 - Move, capture, castling, check, game-over and chat notification sounds with a mute toggle.
-- Hover previews of legal destinations and captures; right-click square markers and right-drag arrows; mobile tap-to-select then tap-to-move.
+- Hover previews of legal destinations and captures; mouse click/tap to select a piece and click/tap its destination on PC or mobile; right-click square markers and right-drag arrows.
 - Preset or custom chess clocks (minutes + per-move increment), synchronized between players and reset on rematch.
 - Responsive, pastel chess-room interface.
 

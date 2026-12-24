@@ -91,6 +91,7 @@
   let annotationSvg = null;
   let annotationBoardElement = null;
   let rightPointerGesture = null;
+  let activeMouseTap = null;
   let activeBoardTouch = null;
   let selectedTimeControl = { minutes: 3, increment: 2 };
 
@@ -503,6 +504,11 @@
     el.myBoard.addEventListener('pointermove', handleBoardRightPointerMove, true);
     el.myBoard.addEventListener('pointerup', handleBoardRightPointerUp, true);
     el.myBoard.addEventListener('pointercancel', handleBoardRightPointerCancel, true);
+    // Left-button clicks use the same select-then-destination behavior as
+    // mobile taps. Real mouse drags are left to Chessboard.js.
+    el.myBoard.addEventListener('pointerdown', handleBoardLeftPointerDown, true);
+    el.myBoard.addEventListener('pointerup', handleBoardLeftPointerUp, true);
+    el.myBoard.addEventListener('pointercancel', handleBoardLeftPointerCancel, true);
 
     window.requestAnimationFrame(function () {
       if (board) board.resize();
@@ -1149,6 +1155,61 @@
       .forEach(function (square) {
         square.classList.remove('square-hover-origin', 'square-hover-target', 'square-hover-capture');
       });
+  }
+
+  function handleBoardLeftPointerDown(event) {
+    if (event.pointerType !== 'mouse' || event.button !== 0) return;
+    const square = getSquareFromTarget(event.target);
+    if (!square) {
+      activeMouseTap = null;
+      return;
+    }
+
+    activeMouseTap = {
+      pointerId: event.pointerId,
+      square: square,
+      startX: event.clientX,
+      startY: event.clientY,
+      selectedBeforeClick: selectedSquare
+    };
+  }
+
+  function handleBoardLeftPointerUp(event) {
+    if (!activeMouseTap || event.pointerType !== 'mouse' ||
+        event.pointerId !== activeMouseTap.pointerId) return;
+
+    const gesture = activeMouseTap;
+    activeMouseTap = null;
+    const target = document.elementFromPoint(event.clientX, event.clientY);
+    const destination = getSquareFromTarget(target);
+    const distance = Math.hypot(
+      event.clientX - gesture.startX,
+      event.clientY - gesture.startY
+    );
+
+    // A click must begin and end on the same square with almost no pointer
+    // movement. Larger movements are genuine piece drags handled by the board.
+    if (distance > 7 || destination !== gesture.square) return;
+
+    // Chessboard.js also listens for mouse down/up. Defer our click action
+    // until its mouse-up/drop callback has completed, then ignore the
+    // synthetic click event so each physical click is processed exactly once.
+    suppressBoardClickUntil = Date.now() + 600;
+    window.setTimeout(function () {
+      // Chessboard.js may have called onDragStart/onDrop for this same click.
+      // Restore the selection state from before the pointer press so a click
+      // on the selected piece deselects it, and a click on another own piece
+      // changes selection instead of losing the original source square.
+      selectedSquare = gesture.selectedBeforeClick;
+      clearHoverHighlights();
+      processSquareTap(gesture.square);
+    }, 0);
+  }
+
+  function handleBoardLeftPointerCancel(event) {
+    if (activeMouseTap && event.pointerId === activeMouseTap.pointerId) {
+      activeMouseTap = null;
+    }
   }
 
   function handleBoardClick(event) {
