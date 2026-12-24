@@ -40,6 +40,7 @@
     connectionPill: document.getElementById('connectionPill'),
     connectionPillText: document.getElementById('connectionPillText'),
     gameShell: document.getElementById('gameShell'),
+    gameLayout: document.querySelector('.game-layout'),
     boardGameOverlay: document.getElementById('boardGameOverlay'),
     moveList: document.getElementById('moveList'),
     moveTotal: document.getElementById('moveTotal'),
@@ -294,7 +295,7 @@
       },
       playGameOver: function () { play('gameOver'); },
       playChatNotification: function () { play('chat'); },
-      playPing: function () { play('ping'); }
+      playPing: function () { fallbackTone('ping'); }
     };
   }());
 
@@ -1660,6 +1661,7 @@
     clearHoverHighlights();
     el.drawPrompt.hidden = true;
     el.rematchPrompt.hidden = true;
+    el.gameLayout.classList.add('game-over');
     el.gameOverCard.hidden = false;
     el.boardGameOverlay.hidden = false;
     el.gameOverTitle.textContent = winner === 'draw' ? 'A friendly draw!' : (winner === myColour ? 'You did it!' : 'Good game!');
@@ -1880,6 +1882,7 @@
     drawOfferSent = false;
     incomingDrawOffer = false;
     promotionChoice = 'q';
+    el.gameLayout.classList.remove('game-over');
     el.gameOverCard.hidden = true;
     el.drawPrompt.hidden = true;
     el.rematchPrompt.hidden = true;
