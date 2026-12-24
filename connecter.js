@@ -971,6 +971,10 @@
   function applyRemoteGameSnapshot(snapshot, senderColour) {
     const validated = validateGameSnapshot(snapshot, playerId);
     if (!validated || snapshot.gameId !== gameId) return 'invalid';
+    // Local completion is final. An active snapshot from a stale/reconnecting
+    // peer must never resurrect a game that has already ended here.
+    if (gameOver && !snapshot.gameOver) return 'conflict';
+
     const localHistory = game.history();
     const remoteHistory = snapshot.history;
     const remoteIsNewer = remoteHistory.length > localHistory.length &&
@@ -986,47 +990,52 @@
     }
 
     const shouldAdoptRemote = remoteIsNewer || authoritativeConflict;
-    const previousControl = {
-      minutes: selectedTimeControl.minutes,
-      increment: selectedTimeControl.increment
-    };
-    const sameControl = previousControl.minutes === validated.timeControl.minutes &&
-      previousControl.increment === validated.timeControl.increment;
     const remoteGameIsRunning = snapshot.gameStarted === true && snapshot.gameOver !== true;
-    if (remoteGameIsRunning &&
-        !GameClock.canApplyStateForControl(snapshot.clockState, validated.timeControl)) return 'invalid';
     const shouldAdoptRemoteLifecycle = remoteGameIsRunning && !gameStarted && historiesMatch;
     const shouldAdoptRemoteClock = remoteGameIsRunning &&
       (shouldAdoptRemote || shouldAdoptRemoteLifecycle ||
         (historiesMatch && senderColour === 'white' && myColour === 'black'));
 
+    // Validate the clock against the snapshot's own time control before
+    // changing either the board or any live application state.
+    if (remoteGameIsRunning &&
+        !GameClock.canApplyStateForControl(snapshot.clockState, validated.timeControl)) {
+      return 'invalid';
+    }
+
+    const sameControl = selectedTimeControl.minutes === validated.timeControl.minutes &&
+      selectedTimeControl.increment === validated.timeControl.increment;
+
+    if (shouldAdoptRemoteClock) {
+      // Stop first: configure() deliberately refuses to reconfigure a running clock.
+      if (!sameControl || !GameClock.canApplyRemoteState(snapshot.clockState)) {
+        GameClock.stop();
+        if (!GameClock.configure(validated.timeControl)) return 'invalid';
+        updateTimeControlUi();
+      }
+    }
+
     if (shouldAdoptRemote) {
-      const wasGameStarted = gameStarted;
       cancelActiveBoardInteractions();
       game = validated.game;
       currentPly = remoteHistory.length;
       selectedTimeControl = validated.timeControl;
-      selectedSquare = null;
+      gameStarted = remoteGameIsRunning;
       pendingPremove = null;
-      gameStarted = wasGameStarted || remoteGameIsRunning;
+      selectedSquare = null;
       const verboseHistory = game.history({ verbose: true });
       const latestMove = verboseHistory.length ? verboseHistory[verboseHistory.length - 1] : null;
       lastMove = latestMove ? { from: latestMove.from, to: latestMove.to } : null;
     } else if (shouldAdoptRemoteLifecycle) {
       gameStarted = true;
-    }
-
-    if (shouldAdoptRemoteClock && !sameControl) {
-      GameClock.stop();
-      if (!GameClock.configure(validated.timeControl)) return 'invalid';
       selectedTimeControl = validated.timeControl;
-      updateTimeControlUi();
     }
 
-    if (shouldAdoptRemoteClock) {
-      // Remote clocks are from another device; do not apply wall-clock skew.
-      const remoteClock = snapshot.clockState;
-      if (!GameClock.applyRemoteState(remoteClock)) return 'invalid';
+    if (shouldAdoptRemoteClock &&
+        !GameClock.applyRemoteState(snapshot.clockState)) {
+      // This should only be reachable if the clock module's validation and
+      // application rules diverge; request a clean sync rather than guessing.
+      return 'invalid';
     }
 
     setBoardPosition(game.fen());
