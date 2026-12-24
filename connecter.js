@@ -1697,16 +1697,38 @@
       game = new Chess();
       currentPly = 0;
       gameOver = false;
+      gameStarted = false;
+      gameSyncReady = false;
+      readyReceived = false;
+      selectedSquare = null;
+      pendingPremove = null;
+      lastMove = null;
+      drawOfferSent = false;
+      incomingDrawOffer = false;
       pendingRematchId = null;
       incomingRematchId = null;
       pendingRematchConfig = null;
       incomingRematchConfig = null;
-      drawOfferSent = false;
-      incomingDrawOffer = false;
-      gameStarted = false;
-      readyReceived = false;
+      lastRematchId = null;
       GameClock.stop();
+      GameClock.configure(selectedTimeControl);
+      el.gameLayout.classList.remove('game-over');
+      el.gameOverCard.hidden = true;
+      el.boardGameOverlay.hidden = true;
+      el.rematchPrompt.hidden = true;
+      el.rematchSetupPanel.hidden = true;
+      el.rematchButton.hidden = false;
+      el.rematchButton.disabled = false;
+      el.drawPrompt.hidden = true;
+      el.promotionPanel.hidden = false;
+      el.rematchStatus.textContent = '';
       el.incomingChallengePrompt.hidden = true;
+      if (board) {
+        board.position(game.fen());
+        board.orientation(myColour);
+      }
+      updateHighlights();
+      updateGameUi();
       window.setTimeout(function () { reportSelectedIceRoute(conn); }, 700);
 
       if (connectionRole === 'outgoing') {
@@ -1763,7 +1785,7 @@
         persistGameSession();
         el.connectPanel.hidden = true;
         el.toConnectID.value = opponentId;
-      } else if (!gameOver) {
+      } else {
         el.connectPanel.hidden = false;
         el.gameShell.hidden = true;
       }
