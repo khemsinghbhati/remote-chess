@@ -938,7 +938,7 @@
         return;
       }
       if (isResponse && status === 'local-newer') {
-        sendPacket({ type: 'state', snapshot: createGameSnapshot() });
+        sendPacket({ type: 'state', gameId: gameId, snapshot: createGameSnapshot() });
       }
     }
 
