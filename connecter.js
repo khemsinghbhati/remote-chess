@@ -668,8 +668,15 @@
 
   function flushPendingMovePackets() {
     if (!connection || !connection.open || pendingMovePackets.length === 0) return;
+    // A queued move may be resent much later than it was first played.
+    // Refresh its clock snapshot so the receiver does not restart an old clock.
+    const latestClockState = GameClock.snapshot();
+    const clockCapturedAt = Date.now();
     pendingMovePackets.forEach(function (packet) {
-      if (packet.gameId === gameId) sendPacket(packet);
+      if (packet.gameId !== gameId) return;
+      packet.clockState = latestClockState;
+      packet.clockCapturedAt = clockCapturedAt;
+      sendPacket(packet);
     });
   }
 
@@ -738,7 +745,9 @@
 
     GameClock.configure(selectedTimeControl);
     updateTimeControlUi();
-    const restoredClock = adjustedClockState(snapshot.clockState, snapshot.clockCapturedAt);
+    const restoredClock = perspective === 'local' ?
+      adjustedClockState(snapshot.clockState, snapshot.clockCapturedAt) :
+      snapshot.clockState;
     if (!GameClock.start(restoredClock)) return null;
     if (!gameStarted) GameClock.stop();
 
