@@ -261,8 +261,9 @@
     const normalized = normalizeTimeControl({ minutes: minutes, increment: increment });
     if (!normalized || gameStarted || pendingChallenge || incomingChallenge ||
         (connection && connection.open && activeMatchToken && !gameOver)) return false;
+    GameClock.stop();
+    if (!GameClock.configure(normalized)) return false;
     selectedTimeControl = normalized;
-    GameClock.configure(normalized);
     updateTimeControlUi();
     return true;
   }
@@ -2334,19 +2335,25 @@
             (!gameId || packet.gameId === gameId) &&
             packet.matchToken === activeMatchToken) {
           const receivedControl = normalizeTimeControl(packet.timeControl);
-          if (!receivedControl || typeof packet.gameId !== 'string' ||
-              !/^[A-Za-z0-9_-]{8,140}$/.test(packet.gameId)) break;
-          gameId = packet.gameId;
-          selectedTimeControl = receivedControl;
-          GameClock.configure(selectedTimeControl);
-          updateTimeControlUi();
-          // The other device's wall clock may differ; use its transmitted state directly.
           const initialClock = packet.clockState;
-          if (!initialClock || initialClock.activeColor !== 'w' ||
-              !GameClock.start(initialClock)) {
-            setConnectionStatus('The received clock state was invalid. Please reconnect.', 'error');
+          if (!receivedControl || !/^[A-Za-z0-9_-]{8,140}$/.test(packet.gameId) ||
+              !initialClock || initialClock.activeColor !== 'w' ||
+              !GameClock.canApplyStateForControl(initialClock, receivedControl)) {
+            setConnectionStatus('The received game settings or clock state were invalid. Please reconnect.', 'error');
             break;
           }
+          const previousControl = selectedTimeControl;
+          GameClock.stop();
+          if (!GameClock.configure(receivedControl) || !GameClock.start(initialClock)) {
+            GameClock.stop();
+            GameClock.configure(previousControl);
+            setConnectionStatus('The received clock state could not be started. Please reconnect.', 'error');
+            break;
+          }
+          // Commit the new match identity only after the clock has passed validation.
+          gameId = packet.gameId;
+          selectedTimeControl = receivedControl;
+          updateTimeControlUi();
           gameStarted = true;
           gameSyncReady = true;
           updatePreGameControls();
