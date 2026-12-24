@@ -343,7 +343,6 @@
 
     function completeMove(movedColor) {
       if (!enabled) return snapshotWithoutTick();
-      tick();
       if (!running || activeColor !== movedColor) return null;
       remaining[movedColor] += incrementMs;
       activeColor = movedColor === 'w' ? 'b' : 'w';
@@ -378,6 +377,7 @@
       tick: tick,
       completeMove: completeMove,
       applyRemoteState: applyRemoteState,
+      canApplyRemoteState: isValidState,
       snapshot: snapshot,
       render: render,
       setTimeoutHandler: function (handler) { timeoutHandler = handler; },
@@ -763,7 +763,8 @@
   }
 
   function isPlayersTurn() {
-    return !!connection && connection.open && !gameOver && game.turn() === sideCode(myColour);
+    return !!connection && connection.open && gameStarted && !gameOver &&
+      game.turn() === sideCode(myColour);
   }
 
   function onDragStart(source, piece) {
@@ -923,19 +924,31 @@
 
   function playMove(from, to, fromDrag) {
     if (!isPlayersTurn()) return null;
+    GameClock.tick();
+    if (gameOver) return null;
+
     const move = game.move({ from: from, to: to, promotion: promotionChoice });
     if (!move) return null;
+
+    const clockState = GameClock.completeMove(move.color);
+    if (GameClock.isEnabled() && !clockState) {
+      sendPacket({ type: 'sync-request' });
+      return null;
+    }
 
     currentPly += 1;
     lastMove = { from: move.from, to: move.to };
     selectedSquare = null;
+    clearHoverHighlights();
     sendPacket({
       type: 'move',
       from: move.from,
       to: move.to,
       promotion: move.promotion || promotionChoice,
-      ply: currentPly
+      ply: currentPly,
+      clockState: clockState
     });
+    SoundFX.playMove(move, game.in_check());
     if (!fromDrag && board) board.position(game.fen());
     updateHighlights();
     updateGameUi();
@@ -978,16 +991,26 @@
   function updateGameUi() {
     if (gameOver) {
       updateControlAvailability();
+      GameClock.render();
       return;
     }
 
     const moveNumber = Math.floor(currentPly / 2) + 1;
     el.moveCount.textContent = 'Move ' + moveNumber;
+    if (!gameStarted) {
+      el.turnStatus.textContent = 'Preparing game…';
+      el.turnCard.classList.remove('your-turn');
+      el.boardHint.textContent = 'Waiting for both players to sync the time control.';
+      updateControlAvailability();
+      GameClock.render();
+      return;
+    }
     const myTurn = isPlayersTurn();
     el.turnStatus.textContent = myTurn ? 'Your move' : 'Friend’s move';
     el.turnCard.classList.toggle('your-turn', myTurn);
     el.boardHint.textContent = myTurn ? 'Your turn — make a thoughtful move.' : 'Your friend is thinking…';
     updateControlAvailability();
+    GameClock.render();
 
     if (game.game_over()) {
       if (game.in_checkmate()) {
@@ -1006,8 +1029,8 @@
 
   function updateControlAvailability() {
     const connected = !!connection && connection.open;
-    el.drawButton.disabled = !connected || gameOver || drawOfferSent;
-    el.resignButton.disabled = !connected || gameOver;
+    el.drawButton.disabled = !connected || !gameStarted || gameOver || drawOfferSent;
+    el.resignButton.disabled = !connected || !gameStarted || gameOver;
     el.chatInput.disabled = !connected;
     const sendButton = el.chatForm.querySelector('button');
     if (sendButton) sendButton.disabled = !connected;
@@ -1016,7 +1039,11 @@
   function finishGame(winner, message) {
     if (gameOver) return;
     gameOver = true;
+    gameStarted = false;
+    GameClock.stop();
+    SoundFX.playGameOver();
     selectedSquare = null;
+    clearHoverHighlights();
     el.drawPrompt.hidden = true;
     el.rematchPrompt.hidden = true;
     el.gameOverCard.hidden = false;
@@ -1032,8 +1059,47 @@
     addChatMessage('Remote Chess', message, 'system');
   }
 
+  function finishOnTimeout(losingColor, notifyPeer) {
+    if (gameOver || (losingColor !== 'w' && losingColor !== 'b')) return;
+    if (notifyPeer) sendPacket({ type: 'timeout', losingColor: losingColor });
+
+    if (game.insufficient_material()) {
+      finishGame('draw', 'Time ran out, but neither side had enough material to checkmate. It is a draw.');
+      return;
+    }
+
+    const winnerColor = losingColor === 'w' ? 'black' : 'white';
+    finishGame(
+      winnerColor,
+      winnerColor === myColour ? 'Your friend ran out of time. You win!' : 'You ran out of time. Your friend wins.'
+    );
+  }
+
+  function onClockTimeout(losingColor) {
+    finishOnTimeout(losingColor, true);
+  }
+
+  function startAuthoritativeGame() {
+    if (myColour !== 'white' || gameStarted || !connection || !connection.open) return;
+    gameStarted = true;
+    GameClock.start();
+    const packet = {
+      type: 'game-start',
+      protocol: 2,
+      timeControl: selectedTimeControl,
+      clockState: GameClock.snapshot()
+    };
+    if (!sendPacket(packet)) {
+      gameStarted = false;
+      GameClock.stop();
+      return;
+    }
+    addChatMessage('Remote Chess', 'The clocks are running. Good luck!', 'system');
+    updateGameUi();
+  }
+
   function offerDraw() {
-    if (gameOver || drawOfferSent) return;
+    if (!gameStarted || gameOver || drawOfferSent) return;
     if (sendPacket({ type: 'draw-offer' })) {
       drawOfferSent = true;
       el.drawButton.disabled = true;
