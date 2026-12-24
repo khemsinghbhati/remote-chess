@@ -13,7 +13,7 @@ To publish it, enable GitHub Pages once in **Settings → Pages → Build and de
 - Private player codes, challenge acceptance, and selectable White, Black, or Random colour preferences.
 - Automatic PeerJS/WebRTC connections with an independent native WebRTC fallback.
 - Legal chess moves powered by Chess.js.
-- Drag-and-drop and click-to-move controls.
+- Drag-and-drop on desktop and touch screens, with tap-to-select and tap-to-move retained on mobile.
 - Pawn promotion, check highlighting, checkmate and draw detection.
 - In-game chat, draw offers, resignation, and rematches with fresh time-control and colour choices.
 - Chess.com-style move history panel, automatic last-move highlighting, and an over-board game-over/rematch overlay with animated action feedback and ping sounds.
