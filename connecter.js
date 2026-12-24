@@ -2867,8 +2867,14 @@
     const touchGesture = activeBoardTouch;
     activeBoardPointer = null;
     activeBoardTouch = null;
+    if (mouseGesture) {
+      try { el.myBoard.releasePointerCapture(mouseGesture.pointerId); } catch (error) {}
+    }
     cleanupMousePieceDrag(mouseGesture);
     cleanupTouchPieceDrag(touchGesture);
+    // Ignore the synthetic click that some browsers dispatch after a
+    // pointer is cancelled by a game-end or match-reset transition.
+    suppressBoardClickUntil = Date.now() + 700;
     if (board) board.position(game.fen());
   }
 
