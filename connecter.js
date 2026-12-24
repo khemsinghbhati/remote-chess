@@ -28,7 +28,6 @@
     connectPanel: document.getElementById('connectPanel'),
     connectForm: document.getElementById('connectForm'),
     toConnectID: document.getElementById('toConnectID'),
-    lanOnlyMode: document.getElementById('lanOnlyMode'),
     connectButton: document.getElementById('connectButton'),
     connectError: document.getElementById('connectError'),
     connectionStatus: document.getElementById('connectionStatus'),
@@ -68,7 +67,6 @@
   let connection = null;
   let connectionAttemptTimer = null;
   let peerStartupTimer = null;
-  const localNetworkOnly = localStorage.getItem('remoteChessLanOnly') === 'true';
   let opponentId = '';
   let myColour = 'white';
   let game = new Chess();
@@ -88,6 +86,12 @@
   let gameStarted = false;
   let readyReceived = false;
   let hoveredSquare = null;
+  const markedSquares = new Set();
+  const boardArrows = new Map();
+  let annotationSvg = null;
+  let annotationBoardElement = null;
+  let rightPointerGesture = null;
+  let activeBoardTouch = null;
   let selectedTimeControl = { minutes: 3, increment: 2 };
 
   const sideCode = function (colour) { return colour === 'white' ? 'w' : 'b'; };
@@ -482,19 +486,27 @@
     };
     board = Chessboard('myBoard', config);
 
-    // Keep touch gestures inside the board. A finger can either tap a square
-    // or press a piece and release it over its destination.
+    // Mobile touch is handled in the capture phase so Chessboard.js cannot
+    // turn a tap into an accidental drag. Tap a piece, then tap its destination.
     el.myBoard.addEventListener('click', handleBoardClick);
-    el.myBoard.addEventListener('touchstart', handleBoardTouchStart, { passive: false });
-    el.myBoard.addEventListener('touchmove', handleBoardTouchMove, { passive: false });
-    el.myBoard.addEventListener('touchend', handleBoardTouchEnd, { passive: false });
-    el.myBoard.addEventListener('touchcancel', handleBoardTouchCancel, { passive: false });
+    el.myBoard.addEventListener('touchstart', handleBoardTouchStart, { passive: false, capture: true });
+    el.myBoard.addEventListener('touchmove', handleBoardTouchMove, { passive: false, capture: true });
+    el.myBoard.addEventListener('touchend', handleBoardTouchEnd, { passive: false, capture: true });
+    el.myBoard.addEventListener('touchcancel', handleBoardTouchCancel, { passive: false, capture: true });
     el.myBoard.addEventListener('pointerover', handleBoardPointerOver);
     el.myBoard.addEventListener('pointerout', handleBoardPointerOut);
     el.myBoard.addEventListener('pointerleave', clearHoverHighlights);
 
+    // Right mouse button: click toggles a square marker; drag draws/toggles an arrow.
+    el.myBoard.addEventListener('contextmenu', handleBoardContextMenu, true);
+    el.myBoard.addEventListener('pointerdown', handleBoardRightPointerDown, true);
+    el.myBoard.addEventListener('pointermove', handleBoardRightPointerMove, true);
+    el.myBoard.addEventListener('pointerup', handleBoardRightPointerUp, true);
+    el.myBoard.addEventListener('pointercancel', handleBoardRightPointerCancel, true);
+
     window.requestAnimationFrame(function () {
       if (board) board.resize();
+      initializeBoardAnnotations();
       updateHighlights();
     });
   }
@@ -539,7 +551,7 @@
       if (connection !== conn || conn.open) return;
       failPendingConnection(
         conn,
-        localNetworkOnly ? 'No local network route was established. The Wi-Fi may prevent devices from communicating directly.' : 'No direct peer route was established within 30 seconds. The network may block device-to-device traffic.'
+        'No direct peer route was established within 30 seconds. The network may block device-to-device traffic.'
       );
     }, 30000);
 
@@ -551,7 +563,7 @@
       } else if (state === 'failed') {
         failPendingConnection(
           conn,
-          localNetworkOnly ? 'The LAN-only connection failed. The Wi-Fi may isolate devices or block direct peer traffic.' : 'The direct peer connection failed. Try LAN-only mode when both devices use the same Wi-Fi; the network may block device-to-device traffic.'
+          'The direct peer connection failed. The network may block device-to-device traffic.'
         );
       }
     });
@@ -618,9 +630,7 @@
       if (connection !== conn) return;
       if (!didOpen) {
         const message = error && (error.type === 'negotiation-failed' || error.type === 'webrtc') ?
-          (localNetworkOnly ?
-            'A direct local-network route could not be established. Your college Wi-Fi may block communication between devices.' :
-            'A direct peer connection could not be established. Try LAN-only mode if both devices are on the same Wi-Fi.') :
+          'A direct peer connection could not be established. The network may block device-to-device traffic.' :
           'The connection failed before the game could start. Check the player code and retry.';
         failPendingConnection(conn, message);
       } else {
@@ -890,6 +900,182 @@
     return squareClass ? squareClass.slice(7) : null;
   }
 
+  function getSquareCenter(square) {
+    if (!annotationBoardElement) return null;
+    const squareElement = el.myBoard.querySelector('.square-' + square);
+    if (!squareElement) return null;
+    const boardRect = annotationBoardElement.getBoundingClientRect();
+    const squareRect = squareElement.getBoundingClientRect();
+    return {
+      x: squareRect.left + squareRect.width / 2 - boardRect.left,
+      y: squareRect.top + squareRect.height / 2 - boardRect.top
+    };
+  }
+
+  function createSvgElement(name, attributes) {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', name);
+    Object.keys(attributes || {}).forEach(function (key) {
+      node.setAttribute(key, attributes[key]);
+    });
+    return node;
+  }
+
+  function drawAnnotationArrow(from, to, preview) {
+    const start = getSquareCenter(from);
+    const end = getSquareCenter(to);
+    if (!start || !end || !annotationSvg) return;
+
+    const line = createSvgElement('line', {
+      x1: start.x,
+      y1: start.y,
+      x2: end.x,
+      y2: end.y,
+      class: preview ? 'board-user-arrow board-user-arrow-preview' : 'board-user-arrow',
+      'marker-end': 'url(#remote-chess-arrow-head)'
+    });
+    annotationSvg.appendChild(line);
+  }
+
+  function renderBoardAnnotations(preview) {
+    if (!annotationBoardElement || !annotationSvg) return;
+    const rect = annotationBoardElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+
+    annotationSvg.setAttribute('viewBox', '0 0 ' + rect.width + ' ' + rect.height);
+    annotationSvg.setAttribute('width', rect.width);
+    annotationSvg.setAttribute('height', rect.height);
+
+    while (annotationSvg.firstChild) annotationSvg.removeChild(annotationSvg.firstChild);
+
+    const defs = createSvgElement('defs');
+    const marker = createSvgElement('marker', {
+      id: 'remote-chess-arrow-head',
+      viewBox: '0 0 10 10',
+      refX: '8',
+      refY: '5',
+      markerWidth: '5',
+      markerHeight: '5',
+      orient: 'auto-start-reverse',
+      markerUnits: 'strokeWidth'
+    });
+    marker.appendChild(createSvgElement('path', {
+      d: 'M 0 0 L 10 5 L 0 10 z',
+      class: 'board-user-arrow-head'
+    }));
+    defs.appendChild(marker);
+    annotationSvg.appendChild(defs);
+
+    boardArrows.forEach(function (arrow) {
+      drawAnnotationArrow(arrow.from, arrow.to, false);
+    });
+
+    if (preview && preview.from && preview.to && preview.from !== preview.to) {
+      drawAnnotationArrow(preview.from, preview.to, true);
+    }
+  }
+
+  function initializeBoardAnnotations() {
+    annotationBoardElement = el.myBoard.querySelector('.board-b72b1');
+    if (!annotationBoardElement) return;
+    annotationBoardElement.style.position = 'relative';
+
+    annotationSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    annotationSvg.setAttribute('class', 'board-annotation-layer');
+    annotationSvg.setAttribute('aria-hidden', 'true');
+    annotationSvg.setAttribute('focusable', 'false');
+    annotationBoardElement.appendChild(annotationSvg);
+
+    markedSquares.forEach(function (square) {
+      const squareElement = el.myBoard.querySelector('.square-' + square);
+      if (squareElement) squareElement.classList.add('square-user-marked');
+    });
+    renderBoardAnnotations();
+  }
+
+  function toggleSquareAnnotation(square) {
+    const squareElement = el.myBoard.querySelector('.square-' + square);
+    if (!squareElement) return;
+    if (markedSquares.has(square)) {
+      markedSquares.delete(square);
+      squareElement.classList.remove('square-user-marked');
+    } else {
+      markedSquares.add(square);
+      squareElement.classList.add('square-user-marked');
+    }
+  }
+
+  function toggleArrowAnnotation(from, to) {
+    const key = from + '>' + to;
+    if (boardArrows.has(key)) boardArrows.delete(key);
+    else boardArrows.set(key, { from: from, to: to });
+    renderBoardAnnotations();
+  }
+
+  function handleBoardContextMenu(event) {
+    event.preventDefault();
+  }
+
+  function handleBoardRightPointerDown(event) {
+    if (event.pointerType !== 'mouse' || event.button !== 2) return;
+    const square = getSquareFromTarget(event.target);
+    if (!square) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    rightPointerGesture = {
+      pointerId: event.pointerId,
+      from: square,
+      to: square
+    };
+    try {
+      el.myBoard.setPointerCapture(event.pointerId);
+    } catch (error) {
+      // Pointer capture is optional; elementFromPoint still resolves the release square.
+    }
+  }
+
+  function handleBoardRightPointerMove(event) {
+    if (!rightPointerGesture || event.pointerId !== rightPointerGesture.pointerId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const target = document.elementFromPoint(event.clientX, event.clientY);
+    const square = getSquareFromTarget(target);
+    rightPointerGesture.to = square;
+    renderBoardAnnotations(
+      square && square !== rightPointerGesture.from ?
+        { from: rightPointerGesture.from, to: square } :
+        null
+    );
+  }
+
+  function handleBoardRightPointerUp(event) {
+    if (!rightPointerGesture || event.pointerId !== rightPointerGesture.pointerId) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    const gesture = rightPointerGesture;
+    rightPointerGesture = null;
+    const target = document.elementFromPoint(event.clientX, event.clientY);
+    const destination = getSquareFromTarget(target);
+
+    if (destination) {
+      if (destination === gesture.from) toggleSquareAnnotation(gesture.from);
+      else toggleArrowAnnotation(gesture.from, destination);
+    }
+    try {
+      el.myBoard.releasePointerCapture(event.pointerId);
+    } catch (error) {
+      // The pointer may already have been released by the browser.
+    }
+    renderBoardAnnotations();
+  }
+
+  function handleBoardRightPointerCancel(event) {
+    if (!rightPointerGesture || event.pointerId !== rightPointerGesture.pointerId) return;
+    rightPointerGesture = null;
+    renderBoardAnnotations();
+  }
+
   function processSquareTap(square) {
     if (!square || !isPlayersTurn()) return;
     clearHoverHighlights();
@@ -971,77 +1157,62 @@
     processSquareTap(getSquareFromTarget(event.target));
   }
 
-  let activeBoardTouch = null;
-
   function handleBoardTouchStart(event) {
-    // Disallow browser panning/zoom gestures while a finger is on the board.
+    if (event.cancelable) event.preventDefault();
+    event.stopPropagation();
+
     if (event.touches.length !== 1) {
       activeBoardTouch = null;
       return;
     }
 
     const touch = event.touches[0];
-    const touchedElement = document.elementFromPoint(touch.clientX, touch.clientY);
+    const target = document.elementFromPoint(touch.clientX, touch.clientY);
     activeBoardTouch = {
-      startSquare: getSquareFromTarget(touchedElement || event.target),
+      square: getSquareFromTarget(target || event.target),
       startX: touch.clientX,
       startY: touch.clientY
     };
-    event.preventDefault();
   }
 
   function handleBoardTouchMove(event) {
     if (!activeBoardTouch) return;
-    event.preventDefault();
+    if (event.cancelable) event.preventDefault();
+    event.stopPropagation();
   }
 
   function handleBoardTouchEnd(event) {
     if (!activeBoardTouch) return;
-    event.preventDefault();
+    if (event.cancelable) event.preventDefault();
+    event.stopPropagation();
 
-    const touch = event.changedTouches[0];
-    const targetElement = document.elementFromPoint(touch.clientX, touch.clientY);
-    const targetSquare = getSquareFromTarget(targetElement);
-    const sourceSquare = activeBoardTouch.startSquare;
-    const distance = Math.hypot(
-      touch.clientX - activeBoardTouch.startX,
-      touch.clientY - activeBoardTouch.startY
-    );
+    const touch = event.changedTouches && event.changedTouches[0];
+    const start = activeBoardTouch;
     activeBoardTouch = null;
+    suppressBoardClickUntil = Date.now() + 500;
+    if (!touch || !start.square) return;
 
-    // Suppress the synthetic click some mobile browsers send after touchend.
-    suppressBoardClickUntil = Date.now() + 450;
+    const distance = Math.hypot(
+      touch.clientX - start.startX,
+      touch.clientY - start.startY
+    );
+    const target = document.elementFromPoint(touch.clientX, touch.clientY);
+    const endSquare = getSquareFromTarget(target);
 
-    if (!isPlayersTurn() || !sourceSquare || !targetSquare) return;
-
-    const sourcePiece = game.get(sourceSquare);
-    const isPieceDrag = distance > 10 &&
-      sourcePiece &&
-      sourcePiece.color === sideCode(myColour) &&
-      sourceSquare !== targetSquare;
-
-    if (isPieceDrag) {
-      const move = playMove(sourceSquare, targetSquare, false);
-      if (!move) {
-        selectedSquare = sourceSquare;
-        updateHighlights();
-      } else {
-        clearSelection();
-        if (board) board.position(game.fen());
-        updateHighlights();
-      }
-      return;
+    // Mobile movement is deliberately tap-based: tap a friendly piece to
+    // select it, then tap another square to move. Finger drags do not move.
+    if (distance <= 14 && endSquare === start.square) {
+      processSquareTap(start.square);
     }
-
-    // A stationary touch behaves like a tap, so tap-to-select followed by
-    // tap-to-move remains available alongside press-and-release dragging.
-    if (distance <= 10) processSquareTap(targetSquare);
   }
 
   function handleBoardTouchCancel(event) {
     if (event.cancelable) event.preventDefault();
+    event.stopPropagation();
     activeBoardTouch = null;
+    suppressBoardClickUntil = Date.now() + 500;
   }
+
 
   function selectSquare(square) {
     selectedSquare = square;
@@ -1442,32 +1613,18 @@
 
   // PeerJS is used only for signaling. Game traffic is always peer-to-peer;
   // no TURN relay is configured. LAN-only mode gathers local host candidates only.
-  el.lanOnlyMode.checked = localNetworkOnly;
-  el.lanOnlyMode.addEventListener('change', function () {
-    if (connection && connection.open) {
-      el.lanOnlyMode.checked = localNetworkOnly;
-      showToast('Finish or disconnect the current game before changing network mode.', 'error');
-      return;
-    }
-    localStorage.setItem('remoteChessLanOnly', el.lanOnlyMode.checked ? 'true' : 'false');
-    window.location.reload();
-  });
-
+  // No TURN relay is configured. PeerJS only handles signaling; once
+  // connected, moves and chat travel directly over the WebRTC data channel.
   const directIceServers = [
     { urls: 'stun:stun.l.google.com:19302' }
   ];
 
   function getIceConfiguration() {
-    const iceServers = localNetworkOnly ? [] : directIceServers.slice();
-    const mode = localNetworkOnly ? 'lan-only' : 'direct-p2p';
-    console.info('Remote Chess connection mode:', mode);
-    console.info(localNetworkOnly ?
-      'ICE is limited to local host candidates; no STUN/TURN servers are used.' :
-      'ICE uses local host candidates plus Google STUN; no TURN relay is configured.');
+    console.info('Remote Chess connection mode: direct peer-to-peer (no TURN relay).');
     return {
-      mode: mode,
+      mode: 'direct-p2p',
       config: {
-        iceServers: iceServers,
+        iceServers: directIceServers.slice(),
         iceTransportPolicy: 'all',
         sdpSemantics: 'unified-plan'
       }
@@ -1563,11 +1720,7 @@
     }
 
     const network = getIceConfiguration();
-    setConnectionStatus(
-      network.mode === 'lan-only' ?
-        'Opening your room in LAN-only mode…' :
-        'Opening your room for a direct peer-to-peer game…'
-    );
+    setConnectionStatus('Opening your room for a direct peer-to-peer game…');
     peer = new Peer(playerId, {
       debug: 2,
       config: network.config
@@ -1583,10 +1736,7 @@
       window.clearTimeout(peerStartupTimer);
       peerStartupTimer = null;
       el.playerID.textContent = id;
-      const networkMessage = localNetworkOnly ?
-        ' LAN-only mode is active: no STUN or relay server will be used.' :
-        ' Game traffic will connect directly to the other browser; no relay server is used.';
-      setConnectionStatus('Your room is ready. Share your code with a friend.' + networkMessage, 'ready');
+      setConnectionStatus('Your room is ready. Game traffic connects directly to the other browser.', 'ready');
     });
 
     peer.on('connection', function (conn) {
@@ -1636,5 +1786,6 @@
 
   window.addEventListener('resize', function () {
     if (board) board.resize();
+    renderBoardAnnotations();
   });
 }());
