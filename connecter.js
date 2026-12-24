@@ -2045,6 +2045,7 @@
       }
       updateHighlights();
       updateGameUi();
+      addChatMessage('Remote Chess', '──────── New game ────────', 'system');
       window.setTimeout(function () { reportSelectedIceRoute(conn); }, 700);
 
       if (connectionRole === 'outgoing') {
@@ -4024,8 +4025,10 @@
     gameSyncReady = false;
     gameResult = null;
     readyReceived = false;
-    GameClock.configure(selectedTimeControl);
+    GameClock.stop();
+    if (!GameClock.configure(selectedTimeControl)) return;
     updateTimeControlUi();
+    updatePreGameControls();
     lastMove = null;
     selectedSquare = null;
     drawOfferSent = false;
@@ -4055,6 +4058,7 @@
       setBoardPosition(game.fen());
     }
     el.boardHint.textContent = 'Waiting for both players to sync the time control.';
+    addChatMessage('Remote Chess', '──────── New game ────────', 'system');
     addChatMessage('Remote Chess', 'The rematch is ready. Good luck!', 'system');
     updateHighlights();
     updateGameUi();
@@ -4455,9 +4459,13 @@
             return;
           }
         } else {
-          // When both peers dial each other, the lower player code keeps its
-          // outgoing connection and the higher code yields to the incoming one.
-          if (connectionRole === 'outgoing' && playerId < conn.peer) {
+          // Only apply the tie-break when both pending connections target the
+          // same peer. An unrelated inbound player must not steal this attempt.
+          if (connectionRole !== 'outgoing' || connection.peer !== conn.peer) {
+            conn.close();
+            return;
+          }
+          if (playerId < conn.peer) {
             conn.close();
             return;
           }
