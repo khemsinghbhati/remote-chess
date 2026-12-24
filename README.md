@@ -36,16 +36,16 @@ Because the app uses browser APIs and loads its libraries from CDNs, serve the r
 
 For example:
 
-\`\`\`bash
+```bash
 python3 -m http.server 8000
-\`\`\`
+```
 
 Then open http://localhost:8000 in your browser.
 
 ## Hosting
 
-GitHub Actions deploys the static site to GitHub Pages whenever changes are pushed to \`main\`. The repository's Pages setting must use **GitHub Actions** as its build and deployment source.
+GitHub Actions deploys the static site to GitHub Pages whenever changes are pushed to `main`. The repository's Pages setting must use **GitHub Actions** as its build and deployment source.
 
-> Note: \`remotechess.web.app\` is a Firebase Hosting subdomain, not a GitHub Pages URL. GitHub Pages publishes this project at the \`github.io\` address above. Using the \`.web.app\` address requires access to the Firebase project that owns that site.
+> Note: `remotechess.web.app` is a Firebase Hosting subdomain, not a GitHub Pages URL. GitHub Pages publishes this project at the `github.io` address above. Using the `.web.app` address requires access to the Firebase project that owns that site.
 
 Have fun, play fair, and enjoy the game! ♥
