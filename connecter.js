@@ -332,7 +332,7 @@
     }
 
     const expectedPly = currentPly + 1;
-    if (typeof packet.ply === 'number' && packet.ply !== expectedPly) {
+    if (!Number.isInteger(packet.ply) || packet.ply !== expectedPly) {
       sendPacket({ type: 'sync-request' });
       return;
     }
