@@ -282,6 +282,13 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   user-select: none;
   -webkit-user-drag: none;
 }
+/* Temporary piece image followed by a finger during mobile drag-and-drop. */
+.touch-drag-ghost {
+  filter: drop-shadow(0 8px 12px rgba(39, 45, 36, .28));
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
 #myBoard .notation-322f9 { position: absolute; z-index: 2; font-size: clamp(7px, 1.2vw, 11px); line-height: 1; }
 #myBoard .alpha-d2270 { bottom: 2px; left: 3px; }
 #myBoard .numeric-fc462 { top: 2px; right: 3px; }
