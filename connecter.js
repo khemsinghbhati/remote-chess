@@ -4459,6 +4459,11 @@
         setConnectionStatus('You are connected with ' + opponentId + '. Have a lovely game!', 'success');
         return;
       }
+      if (connection || pendingChallenge || incomingChallenge) {
+        // A PeerJS signaling reconnect is not a new room/game event. Preserve
+        // any challenge or in-flight data connection already being negotiated.
+        return;
+      }
       if (gameId && gameStarted && !gameOver && savedGameSession && savedGameSession.opponentId) {
         el.toConnectID.value = savedGameSession.opponentId;
         if (playerId < savedGameSession.opponentId) {
@@ -4476,38 +4481,34 @@
 
     peer.on('connection', function (conn) {
       if (connection && connection !== conn) {
-        if (connection.open || connection.isNativeFallback) {
-          if (gameOver && !gameStarted) {
-            const completedConnection = connection;
-            connection = null;
-            connectionRole = null;
-            try { completedConnection.close(); } catch (error) {}
-            clearActiveGameSession();
-            opponentId = '';
-          } else if (gameId && opponentId === conn.peer) {
-            const staleConnection = connection;
-            connection = null;
-            connectionRole = null;
-            try { staleConnection.close(); } catch (error) {}
-          } else {
-            conn.close();
-            return;
-          }
-        } else {
-          // Only apply the tie-break when both pending connections target the
-          // same peer. An unrelated inbound player must not steal this attempt.
-          if (connectionRole !== 'outgoing' || connection.peer !== conn.peer) {
-            conn.close();
-            return;
-          }
+        if ((connection.open || connection.isNativeFallback) &&
+            gameOver && !gameStarted) {
+          const completedConnection = connection;
+          connection = null;
+          connectionRole = null;
+          try { completedConnection.close(); } catch (error) {}
+          clearActiveGameSession();
+          opponentId = '';
+        } else if (connectionRole === 'outgoing' && connection.peer === conn.peer) {
+          // The same deterministic glare rule applies whether either
+          // PeerJS channel is still pending or both have already opened.
           if (playerId < conn.peer) {
             conn.close();
             return;
           }
-          const stalePending = connection;
+          const staleOutgoing = connection;
           connection = null;
           connectionRole = null;
-          try { stalePending.close(); } catch (error) {}
+          try { staleOutgoing.close(); } catch (error) {}
+        } else if (gameId && opponentId === conn.peer &&
+                   (connection.open || connection.isNativeFallback)) {
+          const staleConnection = connection;
+          connection = null;
+          connectionRole = null;
+          try { staleConnection.close(); } catch (error) {}
+        } else {
+          conn.close();
+          return;
         }
       }
       if (nativeFallbackPending && nativeFallbackPending.targetId === conn.peer) {
