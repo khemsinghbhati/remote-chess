@@ -1704,6 +1704,7 @@
       readyReceived = false;
       selectedSquare = null;
       pendingPremove = null;
+      cancelActiveBoardGestures();
       lastMove = null;
       drawOfferSent = false;
       incomingDrawOffer = false;
@@ -2839,6 +2840,16 @@
     clearHoverHighlights();
   }
 
+  function cancelActiveBoardGestures() {
+    const mouseGesture = activeBoardPointer;
+    const touchGesture = activeBoardTouch;
+    activeBoardPointer = null;
+    activeBoardTouch = null;
+    cleanupMousePieceDrag(mouseGesture);
+    cleanupTouchPieceDrag(touchGesture);
+    if (board) board.position(game.fen());
+  }
+
   function handleBoardTouchStart(event) {
     if (event.cancelable) event.preventDefault();
     event.stopPropagation();
@@ -3148,6 +3159,7 @@
     SoundFX.playGameOver();
     selectedSquare = null;
     pendingPremove = null;
+    cancelActiveBoardGestures();
     clearHoverHighlights();
     stopSessionPersistence();
     stopResumeRetryLoop();
@@ -3393,6 +3405,7 @@
     incomingRematchConfig = null;
     myColour = assignedColour;
     selectedTimeControl = normalizeTimeControl(timeControl);
+    cancelActiveBoardGestures();
     game = new Chess();
     currentPly = 0;
     gameOver = false;
