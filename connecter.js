@@ -1019,21 +1019,31 @@
     if (!snapshot || !['white', 'black'].includes(senderColour) ||
         snapshot.myColour !== senderColour || packet.gameId !== snapshot.gameId) return;
 
+    if (gameOver && gameId && packet.gameId === gameId) {
+      sendPacket({
+        type: 'resume-rejected',
+        gameId: gameId,
+        reason: 'game-ended',
+        winner: gameResult ? gameResult.winner : 'draw',
+        message: gameResult ? gameResult.message : 'This game has already ended.'
+      });
+      return;
+    }
+
     if (!gameId) {
       const restored = restoreGameSnapshot(snapshot, 'remote');
-      if (!restored) return;
-      setConnectedUi();
-      el.connectPanel.hidden = true;
-      if (restored.wasGameOver) {
-        finishGame(restored.resultWinner,
-          restored.resultMessage || 'The saved game has ended.');
-      } else {
-        updateHighlights();
-        updateGameUi();
-        persistGameSession();
+      if (!restored) {
+        sendPacket({ type: 'resume-rejected', gameId: packet.gameId, reason: 'invalid-snapshot' });
+        return;
       }
+      setConnectedUi(true);
+      showGameView();
+      updateHighlights();
+      updateGameUi();
+      if (gameOver) return;
+      persistGameSession();
     } else if (packet.gameId !== gameId || senderColour === myColour) {
-      sendPacket({ type: 'resume-rejected', gameId: packet.gameId });
+      sendPacket({ type: 'resume-rejected', gameId: packet.gameId, reason: 'different-game' });
       return;
     } else {
       const status = applyRemoteGameSnapshot(snapshot, senderColour);
@@ -1064,7 +1074,10 @@
     stopResumeRetryLoop();
     flushPendingMovePackets();
     startMoveRetryLoop();
-    if (gameStarted && !gameOver) startSessionPersistence();
+    if (gameStarted && !gameOver) {
+      startSessionPersistence();
+      tryExecutePendingPremove();
+    }
     updateControlAvailability();
   }
 
@@ -1080,27 +1093,30 @@
 
     const restored = restoreGameSnapshot(snapshot, 'local');
     if (!restored) {
-      try { storageRemove(GAME_SESSION_STORAGE_KEY); } catch (error) {}
+      storageRemove(GAME_SESSION_STORAGE_KEY);
       return false;
     }
 
-    setConnectedUi();
+    setConnectedUi(false);
+    showGameView();
     el.toConnectID.value = opponentId;
     el.connectButton.disabled = false;
-    if (restored.wasGameOver) {
-      finishGame(restored.resultWinner,
-        restored.resultMessage || 'The saved game has ended.');
-    } else {
-      updateHighlights();
-      updateGameUi();
-      setConnectionStatus(
-        'Your saved position is restored. Reconnecting with ' + opponentId + '…',
-        'ready'
-      );
-      el.boardHint.textContent = 'Your saved game is safe. Reconnecting to continue…';
-      if (gameStarted) startSessionPersistence();
-      startMoveRetryLoop();
+    updateHighlights();
+    updateGameUi();
+    if (gameOver || !gameStarted) {
+      stopSessionPersistence();
+      stopMoveRetryLoop();
+      storageRemove(GAME_SESSION_STORAGE_KEY);
+      return true;
     }
+
+    setConnectionStatus(
+      'Your saved position is restored. Reconnecting with ' + opponentId + '…',
+      'ready'
+    );
+    el.boardHint.textContent = 'Your saved game is safe. Reconnecting to continue…';
+    startSessionPersistence();
+    startMoveRetryLoop();
     return true;
   }
 
@@ -1147,16 +1163,36 @@
     if (pendingMovePackets.length === 0) stopMoveRetryLoop();
   }
 
-  function setConnectedUi() {
+  function showConnectView() {
+    cancelActiveBoardInteractions();
+    el.connectPanel.hidden = false;
+    el.gameShell.hidden = true;
+    el.abandonSavedGameButton.hidden = true;
+  }
+
+  function showGameView() {
     el.connectPanel.hidden = true;
     el.gameShell.hidden = false;
+    window.requestAnimationFrame(function () {
+      if (board) board.resize();
+      renderBoardAnnotations();
+      updateHighlights();
+    });
+  }
+
+  function setConnectedUi(isLiveConnection) {
+    showGameView();
     el.opponentLabel.textContent = opponentId || 'Opponent';
     el.opponentColour.textContent = otherColour(myColour).charAt(0).toUpperCase() + otherColour(myColour).slice(1);
     el.youLabel.textContent = playerId;
     el.yourColour.textContent = myColour.charAt(0).toUpperCase() + myColour.slice(1);
-    setConnectionStatus('You are connected with ' + opponentId + '. Have a lovely game!', 'success');
+    if (isLiveConnection !== false) {
+      setConnectionStatus('You are connected with ' + opponentId + '. Have a lovely game!', 'success');
+      addChatMessage('Remote Chess', 'You are connected. Good luck, and have fun!', 'system');
+    } else {
+      setConnectionStatus('Your saved game was restored locally. Reconnecting…', 'ready');
+    }
     SoundFX.renderToggle();
-    addChatMessage('Remote Chess', 'You are connected. Good luck, and have fun!', 'system');
     if (!board) {
       initializeBoard();
     } else {
