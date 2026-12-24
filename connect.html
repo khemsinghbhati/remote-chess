@@ -99,7 +99,7 @@
           <div class="input-row">
             <input type="text" id="toConnectID" maxlength="24" minlength="3" pattern="[A-Za-z0-9_-]{3,24}"
                    placeholder="Enter their code" autocomplete="off" autocapitalize="none" spellcheck="false" required>
-            <button class="button button-primary" id="connectButton" class="action-feedback" type="submit">Connect <span aria-hidden="true">→</span></button>
+            <button class="button button-primary action-feedback" id="connectButton" type="submit">Connect <span aria-hidden="true">→</span></button>
           </div>
           <p class="field-help" id="connectError" role="alert">Enter a valid code with 3–24 letters, numbers, hyphens or underscores.</p>
         </form>
@@ -107,8 +107,8 @@
         <div class="prompt-card challenge-prompt" id="incomingChallengePrompt" hidden>
           <p><strong id="incomingChallengeTitle">A friend wants to play.</strong><br><span id="incomingChallengeDetails"></span></p>
           <div class="prompt-actions">
-            <button class="button button-primary button-small" id="acceptChallengeButton" class="action-feedback" type="button">Accept challenge</button>
-            <button class="button button-quiet button-small" id="declineChallengeButton" class="action-feedback" type="button">Decline</button>
+            <button class="button button-primary button-small action-feedback" id="acceptChallengeButton" type="button">Accept challenge</button>
+            <button class="button button-quiet button-small action-feedback" id="declineChallengeButton" type="button">Decline</button>
           </div>
         </div>
 
@@ -161,15 +161,15 @@
               <div class="prompt-card" id="rematchPrompt" hidden>
                 <p><strong>Your friend wants a rematch!</strong><br><span id="rematchDetails"></span></p>
                 <div class="prompt-actions">
-                  <button class="button button-primary button-small" id="acceptRematchButton" class="action-feedback" type="button">Accept rematch</button>
-                  <button class="button button-quiet button-small" id="declineRematchButton" class="action-feedback" type="button">Decline</button>
+                  <button class="button button-primary button-small action-feedback" id="acceptRematchButton" type="button">Accept rematch</button>
+                  <button class="button button-quiet button-small action-feedback" id="declineRematchButton" type="button">Decline</button>
                 </div>
               </div>
               <div class="game-over-card" id="gameOverCard" hidden>
                 <div class="game-over-icon" aria-hidden="true">🏆</div>
                 <strong id="gameOverTitle">Game over</strong>
                 <p id="gameOverMessage">That was a lovely game.</p>
-                <button class="button button-primary button-full" id="rematchButton" class="action-feedback" type="button">Play another?</button>
+                <button class="button button-primary button-full action-feedback" id="rematchButton" type="button">Play another?</button>
                 <div class="rematch-setup-panel" id="rematchSetupPanel" hidden>
                   <h3>Set up the next game</h3>
                   <div class="colour-choice">
@@ -203,8 +203,8 @@
                     <span id="rematchSelectedTimeLabel">Selected: 3 minutes + 2 seconds per move</span>
                   </div>
                   <div class="prompt-actions rematch-setup-actions">
-                    <button class="button button-primary button-small" id="sendRematchButton" class="action-feedback" type="button">Send rematch offer</button>
-                    <button class="button button-quiet button-small" id="cancelRematchSetupButton" type="button">Cancel</button>
+                    <button class="button button-primary button-small action-feedback" id="sendRematchButton" type="button">Send rematch offer</button>
+                    <button class="button button-quiet button-small action-feedback" id="cancelRematchSetupButton" type="button">Cancel</button>
                   </div>
                 </div>
                 <p class="rematch-status" id="rematchStatus" aria-live="polite"></p>
@@ -237,14 +237,14 @@
                 <button class="sound-toggle button button-quiet button-small" id="soundToggleButton" type="button" aria-pressed="true" title="Mute game sounds">🔊 Sound on</button>
               </div>
               <div class="control-buttons">
-                <button class="button button-soft" id="drawButton" class="action-feedback" type="button"><span aria-hidden="true">🤝</span> Offer a draw</button>
-                <button class="button button-danger-quiet" id="resignButton" class="action-feedback" type="button"><span aria-hidden="true">🏳</span> Resign</button>
+                <button class="button button-soft action-feedback" id="drawButton" type="button"><span aria-hidden="true">🤝</span> Offer a draw</button>
+                <button class="button button-danger-quiet action-feedback" id="resignButton" type="button"><span aria-hidden="true">🏳</span> Resign</button>
               </div>
               <div class="prompt-card" id="drawPrompt" hidden>
                 <p><strong>Your friend offered a draw.</strong><br>Happy to call it even?</p>
                 <div class="prompt-actions">
-                  <button class="button button-primary button-small" id="acceptDrawButton" class="action-feedback" type="button">Accept</button>
-                  <button class="button button-quiet button-small" id="declineDrawButton" class="action-feedback" type="button">Not yet</button>
+                  <button class="button button-primary button-small action-feedback" id="acceptDrawButton" type="button">Accept</button>
+                  <button class="button button-quiet button-small action-feedback" id="declineDrawButton" type="button">Not yet</button>
                 </div>
               </div>
 
