@@ -143,6 +143,8 @@
   let connectionAttemptTimer = null;
   let peerStartupTimer = null;
   let opponentId = '';
+  let completedGameId = null;
+  let completedOpponentId = null;
   let myColour = 'white';
   let game = new Chess();
   let currentPly = 0;
@@ -893,6 +895,8 @@
     pendingMovePackets = [];
     gameResult = null;
     activeMatchToken = null;
+    completedGameId = null;
+    completedOpponentId = null;
   }
 
   function restoreGameSnapshot(snapshot, perspective) {
@@ -1983,6 +1987,25 @@
       clearConnectionAttemptTimer();
       clearNativeFallbackWaitTimer();
       nativeFallbackPending = null;
+      if (gameOver && gameId && completedGameId === gameId &&
+          completedOpponentId && completedOpponentId === opponentId && gameResult) {
+        setConnectedUi(true);
+        showGameView();
+        setConnectionStatus('Your previous game has already ended. Sharing the final result…', 'ready');
+        sendPacket({
+          type: 'resume-rejected',
+          gameId: gameId,
+          reason: 'game-ended',
+          winner: gameResult.winner,
+          message: gameResult.message,
+          fen: game.fen(),
+          history: game.history(),
+          currentPly: currentPly
+        });
+        updateControlAvailability();
+        return;
+      }
+
       if (gameId && savedGameSession && savedGameSession.opponentId === opponentId) {
         gameSyncReady = false;
         setConnectedUi(true);
@@ -3726,6 +3749,8 @@
     gameOver = true;
     gameStarted = false;
     gameResult = { winner: winner, message: safeText(message, 300) };
+    completedGameId = gameId || null;
+    completedOpponentId = opponentId || null;
     GameClock.stop();
     GameClock.render();
     SoundFX.playGameOver();
