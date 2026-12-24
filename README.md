@@ -4,16 +4,18 @@ A little place to play chess with a friend. Remote Chess is a lightweight, brows
 
 ## Play
 
+Open the app and enter your chess room; a unique player code is assigned automatically by PeerJS and saved in that browser for future visits. Share that code with your friend, then enter your friend's code to send a challenge. You no longer need to choose or type your own code.
+
 **GitHub Pages URL (after activation):** https://khemsinghbhati.github.io/remote-chess/
 
 To publish it, enable GitHub Pages once in **Settings → Pages → Build and deployment → Source → GitHub Actions**. The workflow in this repository then deploys the site automatically whenever code is pushed to `main`.
 
 ## Features
 
-- Private player codes, challenge acceptance, and selectable White, Black, or Random colour preferences.
+- Automatically assigned unique player codes, challenge acceptance, and selectable White, Black, or Random colour preferences.
 - Automatic PeerJS/WebRTC connections with an independent native WebRTC fallback.
 - Legal chess moves powered by Chess.js.
-- Drag-and-drop and click-to-move controls.
+- Drag-and-drop on desktop and touch screens, with tap-to-select and tap-to-move retained on mobile.
 - Pawn promotion, check highlighting, checkmate and draw detection.
 - In-game chat, draw offers, resignation, and rematches with fresh time-control and colour choices.
 - Chess.com-style move history panel, automatic last-move highlighting, and an over-board game-over/rematch overlay with animated action feedback and ping sounds.
@@ -21,6 +23,8 @@ To publish it, enable GitHub Pages once in **Settings → Pages → Build and de
 - Move, capture, castling, check, game-over and chat notification sounds with a mute toggle.
 - Hover previews of legal destinations and captures; mouse click/tap to select a piece and click/tap its destination on PC or mobile; right-click square markers and right-drag arrows.
 - Preset or custom chess clocks (minutes + per-move increment), synchronized between players for each game.
+- Saved game recovery after reload or temporary connection loss, including move history, board position, time control, and clock state.
+- Move delivery acknowledgements with automatic retries; duplicate move packets are safely ignored and acknowledged again.
 - Responsive, pastel chess-room interface.
 
 ## How it works
@@ -34,6 +38,14 @@ The app keeps the original lightweight client-side architecture:
 | [PeerJS](https://peerjs.com/) | Peer-to-peer connection and message transport |
 
 Each browser maintains its own Chess.js game state. The original PeerJS data connection is tried first. If it fails before opening, the app creates a native RTCPeerConnection and ordered RTCDataChannel directly; its SDP and ICE candidates are exchanged through a second PeerServer signaling WebSocket identity. The native fallback bypasses the PeerJS data-connection wrapper while keeping the existing game packet protocol unchanged.
+
+## Game recovery and reliable moves
+
+Each browser saves its active game in its own local storage: the game ID, full move history and position, player colour, time control, clock snapshot, and any move that has not yet been acknowledged. A page reload restores the board immediately. When the connection returns, one player automatically initiates a reconnect and both browsers exchange snapshots to reconcile the move history and clocks.
+
+Moves are assigned a game ID and move number. The receiver applies a move once, saves the updated position, and then acknowledges it. Until that acknowledgement arrives, the sender retries the move. A repeated move is recognised from the stored history and acknowledged again rather than applied twice. This also lets a missed move be recovered after a connection drop or reload.
+
+Recovery is browser-local, not cloud backup: each device must retain its site storage and its automatically assigned player code. Clearing site data, changing browsers/devices, or losing both local copies can still remove the saved match. The clocks continue to account for elapsed time while a page is closed; reloading does not pause a timed game.
 
 ## Direct peer-to-peer networking
 
