@@ -605,6 +605,21 @@
   }());
 
 
+  function applyFinalClockPacket(packet) {
+    if (!packet || typeof packet !== 'object') return;
+    const control = normalizeTimeControl(packet.timeControl);
+    if (control && (control.minutes !== selectedTimeControl.minutes ||
+        control.increment !== selectedTimeControl.increment)) {
+      GameClock.stop();
+      if (!GameClock.configure(control)) return;
+      selectedTimeControl = control;
+      updateTimeControlUi();
+    }
+    if (GameClock.isEnabled() && GameClock.canApplyRemoteState(packet.clockState)) {
+      GameClock.applyFrozenState(packet.clockState);
+    }
+  }
+
   el.playerID.textContent = playerId || 'Assigning your code…';
   GameClock.configure(selectedTimeControl);
   updateTimeControlUi();
@@ -1047,7 +1062,9 @@
         message: gameResult ? gameResult.message : 'This game has already ended.',
         fen: game.fen(),
         history: game.history(),
-        currentPly: currentPly
+        currentPly: currentPly,
+        timeControl: { minutes: selectedTimeControl.minutes, increment: selectedTimeControl.increment },
+        clockState: GameClock.snapshot()
       });
       return;
     }
@@ -2000,7 +2017,9 @@
           message: gameResult.message,
           fen: game.fen(),
           history: game.history(),
-          currentPly: currentPly
+          currentPly: currentPly,
+          timeControl: { minutes: selectedTimeControl.minutes, increment: selectedTimeControl.increment },
+          clockState: GameClock.snapshot()
         });
         updateControlAvailability();
         return;
@@ -2391,6 +2410,7 @@
         }
         if (terminal && ['white', 'black', 'draw'].includes(packet.winner) &&
             packet.winner === terminal.winner) {
+          applyFinalClockPacket(packet);
           finishGame(packet.winner, safeText(packet.message, 300) || terminal.message, false, true);
         } else {
           sendPacket({ type: 'sync-request', gameId: gameId });
@@ -2442,6 +2462,7 @@
               if (board) setBoardPosition(game.fen());
             }
           }
+          applyFinalClockPacket(packet);
           finishGame(packet.winner, safeText(packet.message, 300) || 'This game has already ended.', false);
         } else {
           setConnectionStatus(
@@ -2585,7 +2606,9 @@
             message: gameResult.message,
             fen: game.fen(),
             history: game.history(),
-            currentPly: currentPly
+            currentPly: currentPly,
+            timeControl: { minutes: selectedTimeControl.minutes, increment: selectedTimeControl.increment },
+            clockState: GameClock.snapshot()
           });
         } else if (gameStarted) {
           sendPacket({
@@ -3753,7 +3776,9 @@
         message: safeText(message, 300),
         fen: game.fen(),
         history: game.history(),
-        currentPly: currentPly
+        currentPly: currentPly,
+        timeControl: { minutes: selectedTimeControl.minutes, increment: selectedTimeControl.increment },
+        clockState: GameClock.snapshot()
       });
     }
     gameOver = true;
