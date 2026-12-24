@@ -1102,7 +1102,7 @@
           'The independent WebRTC route timed out. The network may block direct traffic and the available relay route.'
         );
       }
-    }, conn.isNativeFallback ? 55000 : 25000);
+    }, conn.isNativeFallback ? 55000 : 30000);
 
     conn.on('iceStateChanged', function (state) {
       if (connection !== conn || conn.open) return;
@@ -2528,9 +2528,9 @@
   // provider is unreachable; a small candidate pool pre-gathers candidates
   // as the peer connection is created, before its SDP offer is generated.
   //
-  // This static GitHub Pages client has no TURN credentials. If a network
-  // isolates wireless clients or blocks every direct ICE path, only a TURN
-  // relay can bridge the devices; STUN cannot relay traffic.
+  // The PeerJS TURN endpoints below use the library's shared public
+  // credentials. They are best-effort; a private TURN service is needed when
+  // those relays are blocked or unavailable. STUN itself cannot relay traffic.
   const automaticIceServers = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
