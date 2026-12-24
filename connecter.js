@@ -511,8 +511,15 @@
       incomingRematchId = null;
       drawOfferSent = false;
       incomingDrawOffer = false;
+      gameStarted = false;
+      readyReceived = false;
+      GameClock.reset();
       setConnectedUi();
-      sendPacket({ type: 'hello', protocol: 1 });
+      sendPacket({
+        type: 'hello',
+        protocol: 2,
+        timeControl: myColour === 'white' ? selectedTimeControl : null
+      });
     });
 
     conn.on('data', function (packet) {
@@ -569,8 +576,50 @@
 
     switch (packet.type) {
       case 'hello':
-        if (packet.protocol !== 1) {
-          setConnectionStatus('The other browser is using an incompatible version.', 'error');
+        if (packet.protocol !== 2) {
+          setConnectionStatus('The other browser is using an incompatible version. Please refresh both pages.', 'error');
+          break;
+        }
+        if (myColour === 'black') {
+          const receivedControl = normalizeTimeControl(packet.timeControl);
+          if (!receivedControl) {
+            setConnectionStatus('The inviting player sent invalid time settings.', 'error');
+            break;
+          }
+          selectedTimeControl = receivedControl;
+          GameClock.configure(selectedTimeControl);
+          updateTimeControlUi();
+          sendPacket({ type: 'ready', protocol: 2 });
+        }
+        break;
+
+      case 'ready':
+        if (myColour === 'white' && packet.protocol === 2 && !gameStarted && !readyReceived) {
+          readyReceived = true;
+          startAuthoritativeGame();
+        }
+        break;
+
+      case 'game-start':
+        if (myColour === 'black' && !gameStarted) {
+          const receivedControl = normalizeTimeControl(packet.timeControl);
+          if (!receivedControl) break;
+          selectedTimeControl = receivedControl;
+          GameClock.configure(selectedTimeControl);
+          updateTimeControlUi();
+          if (!GameClock.start(packet.clockState)) {
+            setConnectionStatus('The received clock state was invalid. Please reconnect.', 'error');
+            break;
+          }
+          gameStarted = true;
+          addChatMessage('Remote Chess', 'The clocks are running. Good luck!', 'system');
+          updateGameUi();
+        }
+        break;
+
+      case 'timeout':
+        if (!gameOver && (packet.losingColor === 'w' || packet.losingColor === 'b')) {
+          finishOnTimeout(packet.losingColor, false);
         }
         break;
 
@@ -580,7 +629,10 @@
 
       case 'chat': {
         const message = safeText(packet.message, 500);
-        if (message.trim()) addChatMessage(opponentId || 'Friend', message, 'theirs');
+        if (message.trim()) {
+          addChatMessage(opponentId || 'Friend', message, 'theirs');
+          SoundFX.playChatNotification();
+        }
         break;
       }
 
@@ -632,7 +684,12 @@
         break;
 
       case 'sync-request':
-        sendPacket({ type: 'state', fen: game.fen(), history: game.history() });
+        sendPacket({
+          type: 'state',
+          fen: game.fen(),
+          history: game.history(),
+          clockState: GameClock.snapshot()
+        });
         break;
 
       case 'state':
@@ -645,7 +702,7 @@
   }
 
   function receiveMove(packet) {
-    if (gameOver) return;
+    if (gameOver || !gameStarted) return;
     if (typeof packet.from !== 'string' || !/^[a-h][1-8]$/.test(packet.from) ||
         typeof packet.to !== 'string' || !/^[a-h][1-8]$/.test(packet.to) ||
         !['q', 'r', 'b', 'n'].includes(packet.promotion)) {
@@ -663,13 +720,19 @@
       return;
     }
 
+    if (GameClock.isEnabled() && !GameClock.canApplyRemoteState(packet.clockState)) {
+      sendPacket({ type: 'sync-request' });
+      return;
+    }
     const move = game.move({ from: packet.from, to: packet.to, promotion: packet.promotion });
     if (!move) {
       sendPacket({ type: 'sync-request' });
       return;
     }
+    if (GameClock.isEnabled()) GameClock.applyRemoteState(packet.clockState);
 
     currentPly += 1;
+    SoundFX.playMove(move, game.in_check());
     lastMove = { from: move.from, to: move.to };
     selectedSquare = null;
     if (board) board.position(game.fen());
@@ -686,6 +749,8 @@
       if (typeof san !== 'string' || san.length > 20 || !replacement.move(san)) return;
     }
     if (replacement.fen() !== packet.fen) return;
+    if (GameClock.isEnabled() && !GameClock.canApplyRemoteState(packet.clockState)) return;
+    if (GameClock.isEnabled()) GameClock.applyRemoteState(packet.clockState);
     game = replacement;
     currentPly = packet.history.length;
     lastMove = null;
