@@ -41,7 +41,7 @@
               placeholder="e.g. sunny-knight24"
               maxlength="24"
               minlength="3"
-              pattern="[A-Za-z0-9_-]{3,24}"
+              pattern="[A-Za-z0-9]+([-_][A-Za-z0-9]+)*"
               autocomplete="nickname"
               autocapitalize="none"
               spellcheck="false"
@@ -96,7 +96,7 @@
         event.preventDefault();
         const playerId = input.value.trim();
 
-        if (!/^[A-Za-z0-9_-]{3,24}$/.test(playerId)) {
+        if (!/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/.test(playerId)) {
           error.classList.add('visible');
           input.setAttribute('aria-invalid', 'true');
           input.focus();
