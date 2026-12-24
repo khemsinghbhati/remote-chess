@@ -2751,7 +2751,7 @@
           selectSquare(destination);
         } else {
           selectedSquare = null;
-          submitBoardMove(gesture.square, destination, false);
+          submitBoardMove(gesture.square, destination, true);
         }
       } else if (destination === gesture.square && distance <= 7) {
         processSquareTap(gesture.square);
