@@ -621,7 +621,9 @@
         clock.enabled !== (control.minutes > 0) ||
         (clock.activeColor !== 'w' && clock.activeColor !== 'b') ||
         !Number.isFinite(clock.whiteMs) || !Number.isFinite(clock.blackMs) ||
-        clock.whiteMs < 0 || clock.blackMs < 0) return null;
+        clock.whiteMs < 0 || clock.blackMs < 0 ||
+        (snapshot.gameStarted && !snapshot.gameOver &&
+          clock.enabled && clock.activeColor !== replacement.turn())) return null;
     const maxClockMs = control.minutes * 60000 + control.increment * 1000 * 600;
     if (clock.whiteMs > maxClockMs || clock.blackMs > maxClockMs) return null;
 
@@ -1854,7 +1856,8 @@
           updateTimeControlUi();
           // The other device's wall clock may differ; use its transmitted state directly.
           const initialClock = packet.clockState;
-          if (!GameClock.start(initialClock)) {
+          if (!initialClock || initialClock.activeColor !== 'w' ||
+              !GameClock.start(initialClock)) {
             setConnectionStatus('The received clock state was invalid. Please reconnect.', 'error');
             break;
           }
@@ -2058,7 +2061,9 @@
 
     // Wall-clock timestamps are local-device data; use the peer's clock snapshot as sent.
     const remoteClock = packet.clockState;
-    if (GameClock.isEnabled() && !GameClock.canApplyRemoteState(remoteClock)) {
+    if (GameClock.isEnabled() &&
+        (!GameClock.canApplyRemoteState(remoteClock) ||
+          remoteClock.activeColor !== sideCode(myColour))) {
       sendPacket({ type: 'sync-request', gameId: gameId });
       return;
     }
