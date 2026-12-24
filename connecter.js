@@ -359,7 +359,7 @@
     game = replacement;
     lastMove = null;
     selectedSquare = null;
-    gameOver = game.game_over();
+    gameOver = false;
     if (board) board.position(game.fen());
     updateHighlights();
     updateGameUi();
@@ -444,7 +444,6 @@
 
     lastMove = { from: move.from, to: move.to };
     selectedSquare = null;
-    el.promotionPanel.hidden = true;
     sendPacket({
       type: 'move',
       from: move.from,
@@ -633,7 +632,10 @@
     el.gameOverCard.hidden = true;
     el.drawPrompt.hidden = true;
     el.rematchPrompt.hidden = true;
-    el.promotionPanel.hidden = true;
+    el.promotionPanel.hidden = false;
+    el.promotionPanel.querySelectorAll('[data-promotion]').forEach(function (button) {
+      button.setAttribute('aria-pressed', button.dataset.promotion === 'q' ? 'true' : 'false');
+    });
     el.rematchButton.disabled = false;
     el.rematchStatus.textContent = '';
     el.opponentColour.textContent = otherColour(myColour).charAt(0).toUpperCase() + otherColour(myColour).slice(1);
@@ -706,6 +708,8 @@
       });
     });
   });
+
+  updateControlAvailability();
 
   if (typeof Peer !== 'function') {
     setConnectionStatus('PeerJS could not load. Check your internet connection and reload.', 'error');
