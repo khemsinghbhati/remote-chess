@@ -1471,6 +1471,12 @@
     }
     setConnectionStatus(message, 'error');
     showToast('Connection failed. You can try again.', 'error');
+    if (gameId) {
+      persistGameSession();
+      el.connectPanel.hidden = false;
+      el.toConnectID.value = opponentId;
+      scheduleAutomaticResume(5000);
+    }
     updateControlAvailability();
   }
 
@@ -1495,6 +1501,35 @@
     setConnectionStatus('Testing local-network and internet routes to ' + opponentId + '…');
 
     let didOpen = false;
+    let transportRecoveryTimer = null;
+    function monitorTransportState(state) {
+      if (!didOpen || connection !== conn) return;
+      if (state === 'connected' || state === 'completed') {
+        if (transportRecoveryTimer !== null) {
+          window.clearTimeout(transportRecoveryTimer);
+          transportRecoveryTimer = null;
+        }
+        return;
+      }
+      if (!['disconnected', 'failed', 'closed'].includes(state) ||
+          transportRecoveryTimer !== null) return;
+      const delay = state === 'disconnected' ? 5000 : 500;
+      transportRecoveryTimer = window.setTimeout(function () {
+        transportRecoveryTimer = null;
+        if (connection !== conn) return;
+        const pc = conn.peerConnection;
+        const currentStates = pc ?
+          [pc.connectionState, pc.iceConnectionState] : [state];
+        const stillBroken = currentStates.some(function (value) {
+          return ['disconnected', 'failed', 'closed'].includes(value);
+        });
+        if (!stillBroken) return;
+        setConnectionStatus('The connection was interrupted. Saving your game and reconnecting…', 'error');
+        try { conn.close(); } catch (error) {
+          console.warn('Could not close an interrupted connection:', error);
+        }
+      }, delay);
+    }
     connectionAttemptTimer = window.setTimeout(function () {
       if (connection !== conn || conn.open) return;
       if (!conn.isNativeFallback) {
@@ -1533,7 +1568,12 @@
         });
       });
       conn.peerConnection.addEventListener('connectionstatechange', function () {
-        console.info('Remote Chess WebRTC connection state:', conn.peerConnection.connectionState);
+        const state = conn.peerConnection.connectionState;
+        console.info('Remote Chess WebRTC connection state:', state);
+        monitorTransportState(state);
+      });
+      conn.peerConnection.addEventListener('iceconnectionstatechange', function () {
+        monitorTransportState(conn.peerConnection.iceConnectionState);
       });
     }
 
@@ -1609,6 +1649,10 @@
 
     conn.on('close', function () {
       clearConnectionAttemptTimer();
+      if (transportRecoveryTimer !== null) {
+        window.clearTimeout(transportRecoveryTimer);
+        transportRecoveryTimer = null;
+      }
       if (connection !== conn) return;
       if (!didOpen && !conn.isNativeFallback) {
         startNativeFallbackFromConnection(conn, 'PeerJS data connection closed before opening');
@@ -1644,6 +1688,7 @@
     conn.on('error', function (error) {
       console.error('Peer connection error:', error);
       if (connection !== conn) return;
+      if (didOpen) monitorTransportState('failed');
       if (!didOpen) {
         if (!conn.isNativeFallback) {
           startNativeFallbackFromConnection(conn, 'PeerJS connection error before opening');
@@ -3225,7 +3270,7 @@
 
     peer.on('connection', function (conn) {
       if (connection && (connection.open || connection.isNativeFallback)) {
-        if (gameId && opponentId === conn.peer && connection.open) {
+        if (gameId && opponentId === conn.peer) {
           const staleConnection = connection;
           connection = null;
           connectionRole = null;
