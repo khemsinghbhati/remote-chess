@@ -33,24 +33,23 @@ The app keeps the original lightweight client-side architecture:
 
 Each browser maintains its own Chess.js game state. Legal moves and game events are exchanged over a PeerJS data connection; there is no custom application server.
 
-## Network reliability and TURN relay
+## Direct peer-to-peer networking
 
-Remote Chess uses PeerJS for signaling and WebRTC for the browser-to-browser data channel. Direct STUN connections can fail on campus, guest, or corporate networks that isolate devices or block peer-to-peer traffic. A TURN relay lets the browser route the chess data through a relay server when a direct route cannot be established.
+Remote Chess uses PeerJS only for the signaling handshake that lets two player codes find each other. Once a connection is established, chess moves and chat travel directly between the two browsers; the app does not use a TURN relay or a server to carry game data.
 
-This project is hosted as a static site on **GitHub Pages through GitHub Actions**. GitHub Pages does not run server-side functions, so the site must not depend on a Netlify function or any other backend endpoint.
+### Same Wi-Fi / college LAN
 
-To enable the Metered TURN relay:
+On the connection screen, enable **Both devices are on the same Wi-Fi / LAN** on both devices. Reloading applies the setting. In this mode, WebRTC is configured with an empty ICE-server list, so it gathers and tries local host candidates only. It does not contact STUN or TURN servers.
 
-1. Create a TURN credential in your Metered dashboard.
-2. Copy the Metered app name and that credential's **Credential API Key** (the key shown with the individual TURN credential). Do not use the account-level Secret Key. Metered documents the credential-scoped API key as safe for front-end use; it only retrieves the ICE servers for that one credential.
-3. In the GitHub repository, open **Settings → Secrets and variables → Actions → Variables** and add:
-   - `METERED_APP_NAME`: the app name, without `.metered.live`.
-   - `METERED_CREDENTIAL_API_KEY`: the credential-scoped API key.
-4. Push or merge to `main`. The GitHub Actions deployment creates `turn-config.js` in the published Pages artifact. The browser uses it to fetch the TURN ICE server list from Metered's credential endpoint, requesting the India region.
+This mode requires both devices to be allowed to communicate with one another on the local network. Some campus and guest Wi-Fi networks enable client isolation, VLAN separation, or firewall rules that block device-to-device traffic. A browser app cannot bypass those network restrictions; the network administrator would need to allow peer-to-peer traffic between clients.
 
-These are **GitHub Actions Variables**, not an account Secret Key. The Metered Credential API Key is intended to be delivered to the client. Never put your Metered account-level Secret Key in the repository or browser code.
+### Direct peer-to-peer over different networks
 
-After deployment, the room status should say that a backup relay is ready. If no relay configuration is present, the app continues with direct STUN only and restrictive networks may still fail. The relay uses Metered's free monthly allowance, subject to the provider's current limits.
+Leave LAN-only mode unchecked. The browser gathers local host candidates and also uses Google's public STUN server to discover a server-reflexive address. There is still no TURN relay: if the networks cannot establish a direct peer-to-peer route, the connection will fail rather than relay game data through a third party.
+
+PeerJS's public signaling service is still needed to exchange the initial connection handshake, so both devices need internet access. It does not carry the chess moves or chat after the direct data channel opens.
+
+When a game connects, the browser logs the selected ICE candidate types (without logging private IP addresses). A host-to-host candidate pair indicates that the selected route is local/direct.
 
 ## Run locally
 
