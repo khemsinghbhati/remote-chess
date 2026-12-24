@@ -572,6 +572,16 @@
       applyFrozenState: applyFrozenState,
       setExpired: setExpired,
       canApplyRemoteState: isValidState,
+      canApplyStateForControl: function (state, control) {
+        if (!state || !control || typeof state !== 'object') return false;
+        const expectedEnabled = control.minutes > 0;
+        const maxMs = control.minutes * 60000 + control.increment * 1000 * 600;
+        return state.enabled === expectedEnabled &&
+          Number.isFinite(state.whiteMs) && Number.isFinite(state.blackMs) &&
+          state.whiteMs >= 0 && state.blackMs >= 0 &&
+          state.whiteMs <= maxMs && state.blackMs <= maxMs &&
+          (state.activeColor === 'w' || state.activeColor === 'b');
+      },
       snapshot: snapshot,
       render: render,
       setTimeoutHandler: function (handler) { timeoutHandler = handler; },
@@ -700,7 +710,10 @@
     for (const san of snapshot.history) {
       if (typeof san !== 'string' || san.length > 20 || !replacement.move(san)) return null;
     }
-    if (replacement.fen() !== snapshot.fen) return null;
+    if (replacement.fen() !== snapshot.fen ||
+        replacement.game_over() || replacement.moves().length === 0 ||
+        replacement.insufficient_material() || replacement.in_threefold_repetition() ||
+        replacement.in_draw()) return null;
 
     const clock = snapshot.clockState;
     if (!clock || typeof clock !== 'object' ||
@@ -717,9 +730,18 @@
       snapshot.pendingMoves.filter(function (packet) {
         return packet && packet.type === 'move' &&
           packet.gameId === snapshot.gameId &&
-          typeof packet.moveId === 'string' &&
           Number.isInteger(packet.ply) &&
-          packet.ply >= 1 && packet.ply <= 600;
+          packet.ply >= 1 && packet.ply <= snapshot.currentPly &&
+          packet.moveId === snapshot.gameId + ':' + packet.ply &&
+          typeof packet.from === 'string' && /^[a-h][1-8]$/.test(packet.from) &&
+          typeof packet.to === 'string' && /^[a-h][1-8]$/.test(packet.to) &&
+          ['q', 'r', 'b', 'n'].includes(packet.promotion) &&
+          packet.clockState && typeof packet.clockState === 'object' &&
+          packet.clockState.enabled === clock.enabled &&
+          Number.isFinite(packet.clockState.whiteMs) &&
+          Number.isFinite(packet.clockState.blackMs) &&
+          packet.clockState.whiteMs >= 0 && packet.clockState.blackMs >= 0 &&
+          (packet.clockState.activeColor === 'w' || packet.clockState.activeColor === 'b');
       }).slice(0, 30) : [];
 
     return {
@@ -814,26 +836,27 @@
   }
 
   function persistGameSession() {
-    // Recovery is deliberately scoped to an actual, unfinished game.
+    // Tick explicitly before reading or writing a recovery snapshot. snapshot()
+    // itself is now pure and cannot fire timeout handling as a side effect.
+    if (gameStarted && !gameOver && GameClock.isRunning()) GameClock.tick();
     if (!gameId || !opponentId || !gameStarted || gameOver) {
-      try {
-        if (GAME_SESSION_STORAGE_KEY) storageRemove(GAME_SESSION_STORAGE_KEY);
-      } catch (error) {}
+      storageRemove(GAME_SESSION_STORAGE_KEY);
       savedGameSession = null;
       return false;
     }
     try {
       const snapshot = createGameSnapshot();
-      // snapshot() ticks the clock and can synchronously end the game.
-      // Re-check lifecycle after taking it so a timeout cannot re-save a
-      // completed match immediately after finishGame removed its snapshot.
-      if (!gameStarted || gameOver) {
+      if (!gameId || !gameStarted || gameOver) {
         storageRemove(GAME_SESSION_STORAGE_KEY);
         savedGameSession = null;
         return false;
       }
       snapshot.pendingMoves = pendingMovePackets.slice(0, 30);
-      storageSet(GAME_SESSION_STORAGE_KEY, JSON.stringify(snapshot));
+      const stored = storageSet(GAME_SESSION_STORAGE_KEY, JSON.stringify(snapshot));
+      if (!stored) {
+        savedGameSession = null;
+        return false;
+      }
       savedGameSession = snapshot;
       return true;
     } catch (error) {
@@ -845,6 +868,8 @@
   function clearActiveGameSession() {
     stopSessionPersistence();
     stopMoveRetryLoop();
+    stopResumeRetryLoop();
+    automaticReconnectAttempts = 0;
     if (automaticReconnectTimer !== null) {
       window.clearTimeout(automaticReconnectTimer);
       automaticReconnectTimer = null;
@@ -865,6 +890,19 @@
     );
     if (!validated) return null;
 
+    const restoredClock = perspective === 'local' ?
+      adjustedClockState(snapshot.clockState, snapshot.clockCapturedAt) :
+      snapshot.clockState;
+    const previousControl = selectedTimeControl;
+    GameClock.stop();
+    if (!GameClock.configure(validated.timeControl) ||
+        !GameClock.start(restoredClock)) {
+      GameClock.stop();
+      GameClock.configure(previousControl);
+      return null;
+    }
+
+    // Commit the validated snapshot only after its clock state can be started.
     game = validated.game;
     gameId = snapshot.gameId;
     lastRematchId = gameId.indexOf('rematch-') === 0 ? gameId.slice(8) : null;
@@ -874,30 +912,21 @@
     myColour = perspective === 'remote' ? otherColour(snapshot.myColour) : snapshot.myColour;
     selectedTimeControl = validated.timeControl;
     currentPly = snapshot.history.length;
-    gameStarted = snapshot.gameStarted && !validated.wasGameOver;
+    gameStarted = true;
     gameOver = false;
     gameSyncReady = false;
     gameResult = null;
     pendingMovePackets = perspective === 'local' ? validated.pendingMoves : [];
     lastMove = null;
+    selectedSquare = null;
+    pendingPremove = null;
     const verboseHistory = game.history({ verbose: true });
     const latestMove = verboseHistory.length ? verboseHistory[verboseHistory.length - 1] : null;
     if (latestMove) lastMove = { from: latestMove.from, to: latestMove.to };
 
-    GameClock.configure(selectedTimeControl);
     updateTimeControlUi();
-    const restoredClock = perspective === 'local' && snapshot.gameStarted && !snapshot.gameOver ?
-      adjustedClockState(snapshot.clockState, snapshot.clockCapturedAt) :
-      snapshot.clockState;
-    if (!GameClock.start(restoredClock)) return null;
-    if (!gameStarted) GameClock.stop();
-
     savedGameSession = snapshot;
-    return {
-      wasGameOver: validated.wasGameOver,
-      resultWinner: validated.resultWinner,
-      resultMessage: validated.resultMessage
-    };
+    return true;
   }
 
   function isHistoryPrefix(prefix, complete) {
@@ -931,7 +960,15 @@
     }
 
     const shouldAdoptRemote = remoteIsNewer || authoritativeConflict;
+    const previousControl = {
+      minutes: selectedTimeControl.minutes,
+      increment: selectedTimeControl.increment
+    };
+    const sameControl = previousControl.minutes === validated.timeControl.minutes &&
+      previousControl.increment === validated.timeControl.increment;
     const remoteGameIsRunning = snapshot.gameStarted === true && snapshot.gameOver !== true;
+    if (remoteGameIsRunning &&
+        !GameClock.canApplyStateForControl(snapshot.clockState, validated.timeControl)) return 'invalid';
     const shouldAdoptRemoteLifecycle = remoteGameIsRunning && !gameStarted && historiesMatch;
     const shouldAdoptRemoteClock = remoteGameIsRunning &&
       (shouldAdoptRemote || shouldAdoptRemoteLifecycle ||
@@ -939,9 +976,16 @@
 
     if (shouldAdoptRemote) {
       const wasGameStarted = gameStarted;
+      cancelActiveBoardInteractions();
       game = validated.game;
       currentPly = remoteHistory.length;
+      if (!sameControl) {
+        GameClock.stop();
+        if (!GameClock.configure(validated.timeControl)) return 'invalid';
+      }
       selectedTimeControl = validated.timeControl;
+      selectedSquare = null;
+      pendingPremove = null;
       gameStarted = wasGameStarted || remoteGameIsRunning;
       const verboseHistory = game.history({ verbose: true });
       const latestMove = verboseHistory.length ? verboseHistory[verboseHistory.length - 1] : null;
@@ -951,12 +995,6 @@
     }
 
     if (shouldAdoptRemoteClock) {
-      const sameControl = selectedTimeControl.minutes === validated.timeControl.minutes &&
-        selectedTimeControl.increment === validated.timeControl.increment;
-      if (!sameControl) {
-        selectedTimeControl = validated.timeControl;
-        GameClock.configure(selectedTimeControl);
-      }
       // Remote clocks are from another device; do not apply wall-clock skew.
       const remoteClock = snapshot.clockState;
       if (!GameClock.applyRemoteState(remoteClock)) return 'invalid';
@@ -967,7 +1005,7 @@
       finishGame(validated.resultWinner,
         validated.resultMessage || 'The saved game has ended.');
     } else {
-      if (board) board.position(game.fen());
+      setBoardPosition(game.fen());
       updateHighlights();
       updateGameUi();
     }
