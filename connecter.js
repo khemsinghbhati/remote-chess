@@ -149,6 +149,7 @@
   let pendingRematchConfig = null;
   let incomingRematchConfig = null;
   let lastRematchId = null;
+  let activeMatchToken = null;
   let suppressBoardClickUntil = 0;
   let toastTimer = null;
   let gameStarted = false;
@@ -778,6 +779,7 @@
     savedGameSession = null;
     pendingMovePackets = [];
     gameResult = null;
+    activeMatchToken = null;
   }
 
   function restoreGameSnapshot(snapshot, perspective) {
@@ -1907,12 +1909,13 @@
           clearConnectionAttemptTimer();
           myColour = pendingChallenge.inviterColour;
           selectedTimeControl = pendingChallenge.timeControl;
+          activeMatchToken = pendingChallenge.id;
           pendingChallenge = null;
           GameClock.configure(selectedTimeControl);
           updateTimeControlUi();
           setConnectedUi();
           pingAndBounce(el.youStrip);
-          sendPacket({ type: 'ready', protocol: 3 });
+          sendPacket({ type: 'ready', protocol: 3, matchToken: activeMatchToken });
           if (readyReceived && myColour === 'white') startAuthoritativeGame();
         }
         break;
@@ -1933,14 +1936,18 @@
         break;
 
       case 'ready':
-        if (packet.protocol === 3 && !gameStarted && !readyReceived) {
+        if (packet.protocol === 3 && packet.matchToken === activeMatchToken &&
+            activeMatchToken && !gameOver && !gameStarted && !readyReceived) {
           readyReceived = true;
           if (myColour === 'white') startAuthoritativeGame();
         }
         break;
 
       case 'game-start':
-        if (packet.protocol === 3 && myColour === 'black' && !gameStarted) {
+        if (packet.protocol === 3 && myColour === 'black' && !gameOver && !gameStarted &&
+            typeof packet.gameId === 'string' &&
+            (!gameId || packet.gameId === gameId) &&
+            packet.matchToken === activeMatchToken) {
           const receivedControl = normalizeTimeControl(packet.timeControl);
           if (!receivedControl || typeof packet.gameId !== 'string' ||
               !/^[A-Za-z0-9_-]{8,140}$/.test(packet.gameId)) break;
@@ -1966,7 +1973,8 @@
         break;
 
       case 'timeout':
-        if (!gameOver && (packet.losingColor === 'w' || packet.losingColor === 'b')) {
+        if (gameStarted && !gameOver && packet.gameId === gameId &&
+            (packet.losingColor === 'w' || packet.losingColor === 'b')) {
           finishOnTimeout(packet.losingColor, false);
         }
         break;
@@ -2005,6 +2013,7 @@
         break;
 
       case 'chat': {
+        if (packet.gameId !== gameId) break;
         const message = safeText(packet.message, 500);
         if (message.trim()) {
           addChatMessage(opponentId || 'Friend', message, 'theirs');
@@ -2014,7 +2023,7 @@
       }
 
       case 'draw-offer':
-        if (!gameOver) {
+        if (gameStarted && !gameOver && packet.gameId === gameId && !incomingDrawOffer) {
           incomingDrawOffer = true;
           el.drawPrompt.hidden = false;
           pingAndBounce(el.drawPrompt);
@@ -2024,10 +2033,13 @@
         break;
 
       case 'draw-accept':
-        if (!gameOver) finishGame('draw', 'Draw agreed. Good game!');
+        if (gameStarted && !gameOver && packet.gameId === gameId && drawOfferSent) {
+          finishGame('draw', 'Draw agreed. Good game!');
+        }
         break;
 
       case 'draw-decline':
+        if (!gameStarted || gameOver || packet.gameId !== gameId || !drawOfferSent) break;
         drawOfferSent = false;
         el.drawButton.disabled = gameOver;
         pingAndBounce(el.drawButton);
@@ -2036,12 +2048,15 @@
         break;
 
       case 'resign':
-        if (!gameOver) finishGame(myColour, 'Your friend resigned. You win this one!');
+        if (gameStarted && !gameOver && packet.gameId === gameId) {
+          finishGame(myColour, 'Your friend resigned. You win this one!');
+        }
         break;
 
       case 'rematch-request': {
         const control = normalizeTimeControl(packet.timeControl);
-        if (gameOver && typeof packet.requestId === 'string' &&
+        if (gameOver && packet.gameId === gameId && typeof packet.requestId === 'string' &&
+            /^[A-Za-z0-9_-]{8,100}$/.test(packet.requestId) &&
             packet.requestId !== lastRematchId && control &&
             ['white', 'black'].includes(packet.requesterColour)) {
           incomingRematchId = packet.requestId;
@@ -2062,7 +2077,8 @@
       }
 
       case 'rematch-accept':
-        if (gameOver && packet.requestId === pendingRematchId && pendingRematchConfig) {
+        if (gameOver && packet.gameId === gameId &&
+            packet.requestId === pendingRematchId && pendingRematchConfig) {
           const config = pendingRematchConfig;
           pendingRematchConfig = null;
           startRematch(packet.requestId, config.requesterColour, config.timeControl);
@@ -2071,7 +2087,7 @@
         break;
 
       case 'rematch-decline':
-        if (packet.requestId === pendingRematchId) {
+        if (gameOver && packet.gameId === gameId && packet.requestId === pendingRematchId) {
           pendingRematchId = null;
           pendingRematchConfig = null;
           el.rematchButton.disabled = false;
@@ -2084,7 +2100,7 @@
         break;
 
       case 'rematch-ready':
-        if (!gameOver && packet.protocol === 3 &&
+        if (!gameOver && packet.protocol === 3 && packet.gameId === gameId &&
             packet.requestId === lastRematchId && !readyReceived) {
           readyReceived = true;
           if (myColour === 'white' && !gameStarted) startAuthoritativeGame();
@@ -2092,6 +2108,7 @@
         break;
 
       case 'sync-request':
+        if (!gameId || packet.gameId !== gameId || !gameStarted || gameOver) break;
         sendPacket({
           type: 'state',
           gameId: gameId,
@@ -2114,7 +2131,7 @@
 
   function receiveMove(packet) {
     if (!packet) return;
-    if (packet.gameId && packet.gameId !== gameId) {
+    if (packet.gameId !== gameId || !gameId) {
       sendPacket({ type: 'sync-request', gameId: gameId });
       return;
     }
@@ -2126,7 +2143,8 @@
       return;
     }
 
-    if (!Number.isInteger(packet.ply) || packet.ply < 1) {
+    if (!Number.isInteger(packet.ply) || packet.ply < 1 ||
+        packet.moveId !== gameId + ':' + packet.ply) {
       gameSyncReady = false;
       sendPacket({ type: 'sync-request', gameId: gameId });
       return;
@@ -2218,7 +2236,7 @@
   }
 
   function receiveState(packet) {
-    if (!packet || typeof packet !== 'object') return;
+    if (!packet || typeof packet !== 'object' || packet.gameId !== gameId) return;
     if (packet.snapshot) {
       const snapshot = packet.snapshot;
       if (snapshot.gameId !== gameId || snapshot.myColour === myColour) return;
@@ -3107,7 +3125,7 @@
 
   function finishOnTimeout(losingColor, notifyPeer) {
     if (gameOver || (losingColor !== 'w' && losingColor !== 'b')) return;
-    if (notifyPeer) sendPacket({ type: 'timeout', losingColor: losingColor });
+    if (notifyPeer) sendPacket({ type: 'timeout', gameId: gameId, losingColor: losingColor });
 
     if (game.insufficient_material()) {
       finishGame('draw', 'Time ran out, but neither side had enough material to checkmate. It is a draw.');
@@ -3135,6 +3153,7 @@
       type: 'game-start',
       protocol: 3,
       gameId: gameId,
+      matchToken: activeMatchToken,
       timeControl: selectedTimeControl,
       clockState: GameClock.snapshot(),
       clockCapturedAt: Date.now()
@@ -3157,7 +3176,7 @@
 
   function offerDraw() {
     if (!gameStarted || gameOver || drawOfferSent) return;
-    if (sendPacket({ type: 'draw-offer' })) {
+    if (sendPacket({ type: 'draw-offer', gameId: gameId })) {
       drawOfferSent = true;
       el.drawButton.disabled = true;
       addChatMessage('Remote Chess', 'You offered a draw.', 'system');
@@ -3168,7 +3187,7 @@
   function acceptDraw() {
     if (!incomingDrawOffer || gameOver) return;
     incomingDrawOffer = false;
-    sendPacket({ type: 'draw-accept' });
+    sendPacket({ type: 'draw-accept', gameId: gameId });
     finishGame('draw', 'Draw agreed. Good game!');
   }
 
@@ -3176,14 +3195,14 @@
     if (!incomingDrawOffer) return;
     incomingDrawOffer = false;
     el.drawPrompt.hidden = true;
-    sendPacket({ type: 'draw-decline' });
+    sendPacket({ type: 'draw-decline', gameId: gameId });
     addChatMessage('Remote Chess', 'You declined the draw offer.', 'system');
   }
 
   function resign() {
     if (gameOver || !connection || !connection.open) return;
     if (!window.confirm('Resign this game? Your friend will win.')) return;
-    sendPacket({ type: 'resign' });
+    sendPacket({ type: 'resign', gameId: gameId });
     finishGame(otherColour(myColour), 'You resigned. Your friend wins this one.');
   }
 
@@ -3198,6 +3217,7 @@
     myColour = otherColour(challenge.inviterColour);
     selectedTimeControl = challenge.timeControl;
     incomingChallenge = null;
+    activeMatchToken = challenge.id;
     el.incomingChallengePrompt.hidden = true;
     GameClock.configure(selectedTimeControl);
     updateTimeControlUi();
@@ -3208,7 +3228,7 @@
       challengeId: challenge.id
     })) return;
     bounceElement(el.youStrip);
-    sendPacket({ type: 'ready', protocol: 3 });
+    sendPacket({ type: 'ready', protocol: 3, matchToken: activeMatchToken });
   }
 
   function declineIncomingChallenge() {
@@ -3251,6 +3271,7 @@
     const requestId = makeRequestId('rematch');
     const config = {
       requestId: requestId,
+      gameId: gameId,
       timeControl: { minutes: rematchTimeControl.minutes, increment: rematchTimeControl.increment },
       requesterColour: resolveColourPreference(el.rematchColourPreference.value)
     };
@@ -3258,6 +3279,7 @@
     pendingRematchConfig = config;
     if (sendPacket({
       type: 'rematch-request',
+      gameId: config.gameId,
       requestId: config.requestId,
       timeControl: config.timeControl,
       requesterColour: config.requesterColour
@@ -3278,7 +3300,7 @@
     if (!incomingRematchId || !incomingRematchConfig || !gameOver) return;
     const requestId = incomingRematchId;
     const config = incomingRematchConfig;
-    if (!sendPacket({ type: 'rematch-accept', requestId: requestId })) return;
+    if (!sendPacket({ type: 'rematch-accept', gameId: gameId, requestId: requestId })) return;
     incomingRematchId = null;
     incomingRematchConfig = null;
     el.rematchPrompt.hidden = true;
@@ -3294,7 +3316,7 @@
     el.rematchPrompt.hidden = true;
     el.gameOverCard.hidden = false;
     bounceElement(el.gameOverCard);
-    sendPacket({ type: 'rematch-decline', requestId: requestId });
+    sendPacket({ type: 'rematch-decline', gameId: gameId, requestId: requestId });
     addChatMessage('Remote Chess', 'You declined the rematch.', 'system');
   }
 
@@ -3303,6 +3325,7 @@
         !['white', 'black'].includes(assignedColour) || !normalizeTimeControl(timeControl)) return;
     lastRematchId = requestId;
     gameId = 'rematch-' + requestId;
+    activeMatchToken = requestId;
     pendingPremove = null;
     pendingMovePackets = [];
     stopMoveRetryLoop();
@@ -3351,13 +3374,13 @@
     updateHighlights();
     updateGameUi();
     persistGameSession();
-    sendPacket({ type: 'rematch-ready', protocol: 3, requestId: requestId });
+    sendPacket({ type: 'rematch-ready', protocol: 3, gameId: gameId, requestId: requestId });
   }
 
   function sendChatMessage(message) {
     const trimmed = safeText(message.trim(), 500);
     if (!trimmed || !connection || !connection.open) return;
-    if (sendPacket({ type: 'chat', message: trimmed })) {
+    if (sendPacket({ type: 'chat', gameId: gameId, message: trimmed })) {
       addChatMessage('You', trimmed, 'mine');
     }
   }
