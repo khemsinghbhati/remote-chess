@@ -757,6 +757,17 @@
     }
 
     switch (packet.type) {
+      case 'hello':
+        setConnectionStatus('The other browser is using an older version. Refresh both pages before connecting.', 'error');
+        if (connection) {
+          const outdatedConnection = connection;
+          connection = null;
+          connectionRole = null;
+          outdatedConnection.close();
+        }
+        el.connectButton.disabled = false;
+        break;
+
       case 'challenge': {
         if (connectionRole !== 'incoming' || packet.protocol !== 3 ||
             typeof packet.challengeId !== 'string' ||
@@ -774,6 +785,7 @@
           timeControl: control,
           inviterColour: packet.inviterColour
         };
+        el.connectButton.disabled = true;
         el.incomingChallengeTitle.textContent = (opponentId || 'Your friend') + ' challenged you.';
         el.incomingChallengeDetails.textContent =
           'Time control: ' + describeTimeControl(control) + '. You will play ' +
@@ -1549,9 +1561,9 @@
     const connected = !!connection && connection.open;
     el.drawButton.disabled = !connected || !gameStarted || gameOver || drawOfferSent;
     el.resignButton.disabled = !connected || !gameStarted || gameOver;
-    el.chatInput.disabled = !connected;
+    el.chatInput.disabled = !connected || !gameStarted || gameOver;
     const sendButton = el.chatForm.querySelector('button');
-    if (sendButton) sendButton.disabled = !connected;
+    if (sendButton) sendButton.disabled = !connected || !gameStarted || gameOver;
   }
 
   function finishGame(winner, message) {
@@ -1676,11 +1688,11 @@
     if (!incomingChallenge || !connection) return;
     const challenge = incomingChallenge;
     const declinedConnection = connection;
+    sendPacket({ type: 'challenge-rejected', challengeId: challenge.id });
     incomingChallenge = null;
     connection = null;
     connectionRole = null;
     el.incomingChallengePrompt.hidden = true;
-    sendPacket({ type: 'challenge-rejected', challengeId: challenge.id });
     el.connectButton.disabled = false;
     setConnectionStatus('You declined the challenge.', 'error');
     declinedConnection.close();
