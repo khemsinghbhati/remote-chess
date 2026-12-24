@@ -45,7 +45,7 @@ To enable the Metered TURN relay:
 2. Copy the Metered app name and that credential's **Credential API Key** (the key shown with the individual TURN credential). Do not use the account-level Secret Key. Metered documents the credential-scoped API key as safe for front-end use; it only retrieves the ICE servers for that one credential.
 3. In the GitHub repository, open **Settings → Secrets and variables → Actions → Variables** and add:
    - `METERED_APP_NAME`: the app name, without `.metered.live`.
-   - `METERED_TURN_API_KEY`: the credential-scoped API key.
+   - `METERED_CREDENTIAL_API_KEY`: the credential-scoped API key.
 4. Push or merge to `main`. The GitHub Actions deployment creates `turn-config.js` in the published Pages artifact. The browser uses it to fetch the TURN ICE server list from Metered's credential endpoint, requesting the India region.
 
 These are **GitHub Actions Variables**, not an account Secret Key. The Metered Credential API Key is intended to be delivered to the client. Never put your Metered account-level Secret Key in the repository or browser code.
