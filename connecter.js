@@ -721,6 +721,7 @@
 
     game = validated.game;
     gameId = snapshot.gameId;
+    lastRematchId = gameId.indexOf('rematch-') === 0 ? gameId.slice(8) : null;
     opponentId = perspective === 'remote' ?
       ((connection && connection.peer) || opponentId) : snapshot.opponentId;
     myColour = perspective === 'remote' ? otherColour(snapshot.myColour) : snapshot.myColour;
@@ -806,7 +807,8 @@
         selectedTimeControl = validated.timeControl;
         GameClock.configure(selectedTimeControl);
       }
-      const remoteClock = adjustedClockState(snapshot.clockState, snapshot.clockCapturedAt);
+      // Remote clocks are from another device; do not apply wall-clock skew.
+      const remoteClock = snapshot.clockState;
       if (!GameClock.applyRemoteState(remoteClock)) return 'invalid';
     }
 
@@ -864,6 +866,9 @@
         senderColour: myColour,
         snapshot: createGameSnapshot()
       });
+    }
+    if (!gameStarted && !gameOver && lastRematchId) {
+      sendPacket({ type: 'rematch-ready', protocol: 3, requestId: lastRematchId });
     }
     flushPendingMovePackets();
     startMoveRetryLoop();
@@ -1594,6 +1599,9 @@
           senderColour: myColour,
           snapshot: createGameSnapshot()
         });
+        if (!gameStarted && !gameOver && lastRematchId) {
+          sendPacket({ type: 'rematch-ready', protocol: 3, requestId: lastRematchId });
+        }
         flushPendingMovePackets();
         startMoveRetryLoop();
         if (gameStarted && !gameOver) startSessionPersistence();
@@ -1825,7 +1833,8 @@
           selectedTimeControl = receivedControl;
           GameClock.configure(selectedTimeControl);
           updateTimeControlUi();
-          const initialClock = adjustedClockState(packet.clockState, packet.clockCapturedAt);
+          // The other device's wall clock may differ; use its transmitted state directly.
+          const initialClock = packet.clockState;
           if (!GameClock.start(initialClock)) {
             setConnectionStatus('The received clock state was invalid. Please reconnect.', 'error');
             break;
@@ -2026,7 +2035,8 @@
       return;
     }
 
-    const remoteClock = adjustedClockState(packet.clockState, packet.clockCapturedAt);
+    // Wall-clock timestamps are local-device data; use the peer's clock snapshot as sent.
+    const remoteClock = packet.clockState;
     if (GameClock.isEnabled() && !GameClock.canApplyRemoteState(remoteClock)) {
       sendPacket({ type: 'sync-request', gameId: gameId });
       return;
@@ -2093,7 +2103,8 @@
       if (typeof san !== 'string' || san.length > 20 || !replacement.move(san)) return;
     }
     if (replacement.fen() !== packet.fen || packet.history.length < currentPly) return;
-    const remoteClock = adjustedClockState(packet.clockState, packet.clockCapturedAt);
+    // Wall-clock timestamps are local-device data; use the peer's clock snapshot as sent.
+    const remoteClock = packet.clockState;
     if (GameClock.isEnabled() && !GameClock.canApplyRemoteState(remoteClock)) return;
     if (GameClock.isEnabled()) GameClock.applyRemoteState(remoteClock);
     game = replacement;
