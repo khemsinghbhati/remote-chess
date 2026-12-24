@@ -6,7 +6,7 @@
   'use strict';
 
   const playerId = (localStorage.getItem('myID') || '').trim();
-  if (!/^[A-Za-z0-9_-]{3,24}$/.test(playerId)) {
+  if (!/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/.test(playerId)) {
     window.location.replace('index.html');
     return;
   }
@@ -65,6 +65,9 @@
 
   let peer = null;
   let connection = null;
+  let connectionAttemptTimer = null;
+  let peerStartupTimer = null;
+  let relayAvailable = false;
   let opponentId = '';
   let myColour = 'white';
   let game = new Chess();
@@ -495,19 +498,79 @@
     });
   }
 
+  function clearConnectionAttemptTimer() {
+    if (connectionAttemptTimer !== null) {
+      window.clearTimeout(connectionAttemptTimer);
+      connectionAttemptTimer = null;
+    }
+  }
+
+  function failPendingConnection(conn, message) {
+    if (connection !== conn) return;
+    clearConnectionAttemptTimer();
+    connection = null;
+    el.connectButton.disabled = false;
+    try {
+      conn.close();
+    } catch (error) {
+      console.warn('Could not close the failed connection cleanly:', error);
+    }
+    setConnectionStatus(message, 'error');
+    showToast('Connection failed. You can try again.', 'error');
+    updateControlAvailability();
+  }
+
   function attachConnection(conn, colour) {
     if (connection && connection !== conn && connection.open) {
       conn.close();
       return;
     }
 
+    clearConnectionAttemptTimer();
     connection = conn;
     myColour = colour;
     opponentId = conn.peer || '';
     setConnectionStatus('Connecting to ' + opponentId + '…');
 
+    let didOpen = false;
+    connectionAttemptTimer = window.setTimeout(function () {
+      if (connection !== conn || conn.open) return;
+      failPendingConnection(
+        conn,
+        'No network connection was established within 30 seconds. Check both devices are online, then retry.'
+      );
+    }, 30000);
+
+    conn.on('iceStateChanged', function (state) {
+      if (connection !== conn || conn.open) return;
+      console.info('Remote Chess ICE state:', state);
+      if (state === 'checking') {
+        setConnectionStatus('Finding a network route to your friend…');
+      } else if (state === 'failed') {
+        failPendingConnection(
+          conn,
+          'The network could not establish a WebRTC route. A TURN relay may be needed on this network.'
+        );
+      }
+    });
+
+    if (conn.peerConnection && typeof conn.peerConnection.addEventListener === 'function') {
+      conn.peerConnection.addEventListener('icecandidateerror', function (event) {
+        console.warn('Remote Chess ICE candidate error:', {
+          url: event.url,
+          errorCode: event.errorCode,
+          errorText: event.errorText
+        });
+      });
+      conn.peerConnection.addEventListener('connectionstatechange', function () {
+        console.info('Remote Chess WebRTC connection state:', conn.peerConnection.connectionState);
+      });
+    }
+
     conn.on('open', function () {
       if (connection !== conn) return;
+      didOpen = true;
+      clearConnectionAttemptTimer();
       game = new Chess();
       currentPly = 0;
       gameOver = false;
@@ -531,9 +594,15 @@
     });
 
     conn.on('close', function () {
+      clearConnectionAttemptTimer();
       if (connection !== conn) return;
       connection = null;
-      setConnectionStatus('Your friend disconnected. Return to the room and reconnect to play again.', 'error');
+      el.connectButton.disabled = false;
+      if (!didOpen) {
+        setConnectionStatus('The connection closed before the game could start. Check the player code and network, then try again.', 'error');
+      } else {
+        setConnectionStatus('Your friend disconnected. Return to the room and reconnect to play again.', 'error');
+      }
       if (board && !gameOver) {
         el.boardHint.textContent = 'Connection lost — the board is paused.';
       }
@@ -543,13 +612,21 @@
 
     conn.on('error', function (error) {
       console.error('Peer connection error:', error);
-      setConnectionStatus('Could not keep this connection open. Try reconnecting.', 'error');
+      if (connection !== conn) return;
+      if (!didOpen) {
+        const message = error && (error.type === 'negotiation-failed' || error.type === 'webrtc') ?
+          'The devices could not find a working network route. Check the network and TURN relay setup, then retry.' :
+          'The connection failed before the game could start. Check the player code and retry.';
+        failPendingConnection(conn, message);
+      } else {
+        setConnectionStatus('The connection encountered a network error. Try reconnecting.', 'error');
+      }
     });
   }
 
   function connectToOpponent(rawId) {
     const targetId = safeText(rawId.trim(), 24);
-    if (!/^[A-Za-z0-9_-]{3,24}$/.test(targetId)) {
+    if (!/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/.test(targetId)) {
       el.connectError.classList.add('visible');
       el.toConnectID.setAttribute('aria-invalid', 'true');
       el.toConnectID.focus();
@@ -1358,52 +1435,143 @@
 
   updateControlAvailability();
 
-  if (typeof Peer !== 'function') {
-    setConnectionStatus('PeerJS could not load. Check your internet connection and reload.', 'error');
-    return;
+  const baseIceServers = [
+    { urls: 'stun:stun.l.google.com:19302' }
+  ];
+
+  function isUsableIceServer(server) {
+    if (!server || typeof server !== 'object') return false;
+    const urls = Array.isArray(server.urls) ? server.urls : [server.urls || server.url];
+    return urls.some(function (url) {
+      return typeof url === 'string' && /^(stun|turn|turns):/i.test(url);
+    });
   }
 
-  setConnectionStatus('Opening your private room…');
-  peer = new Peer(playerId);
+  async function loadIceConfiguration() {
+    const iceServers = baseIceServers.slice();
+    let relayReady = false;
 
-  peer.on('open', function (id) {
-    el.playerID.textContent = id;
-    setConnectionStatus('Your room is ready. Share your code with a friend.', 'ready');
-  });
+    try {
+      const controller = new AbortController();
+      const timeout = window.setTimeout(function () { controller.abort(); }, 6000);
+      let response;
+      try {
+        response = await fetch('/api/turn-credentials', {
+          method: 'GET',
+          cache: 'no-store',
+          headers: { 'Accept': 'application/json' },
+          signal: controller.signal
+        });
+      } finally {
+        window.clearTimeout(timeout);
+      }
 
-  peer.on('connection', function (conn) {
-    if (connection && connection.open) {
-      conn.close();
+      if (response.ok) {
+        const payload = await response.json();
+        const suppliedServers = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.iceServers) ? payload.iceServers : []);
+        const validServers = suppliedServers.filter(isUsableIceServer);
+        const includesTurn = validServers.some(function (server) {
+          const urls = Array.isArray(server.urls) ? server.urls : [server.urls || server.url];
+          return urls.some(function (url) { return typeof url === 'string' && /^turns?:/i.test(url); });
+        });
+
+        if (includesTurn) {
+          validServers.forEach(function (server) { iceServers.push(server); });
+          relayReady = true;
+        } else {
+          console.warn('TURN credentials endpoint returned no usable TURN server.');
+        }
+      } else {
+        console.info('TURN relay endpoint is not configured or unavailable:', response.status);
+      }
+    } catch (error) {
+      console.info('TURN relay credentials could not be loaded; continuing with direct ICE:', error.message);
+    }
+
+    return {
+      relayReady: relayReady,
+      config: {
+        iceServers: iceServers,
+        sdpSemantics: 'unified-plan'
+      }
+    };
+  }
+
+  async function initializePeer() {
+    if (typeof Peer !== 'function') {
+      setConnectionStatus('PeerJS could not load. Check your internet connection and reload.', 'error');
       return;
     }
-    attachConnection(conn, 'black');
-  });
 
-  peer.on('disconnected', function () {
-    setConnectionStatus('Reconnecting to the connection service…');
-    try {
-      peer.reconnect();
-    } catch (error) {
-      console.error('Peer reconnect failed:', error);
-      setConnectionStatus('Could not reconnect. Reload this page to try again.', 'error');
-    }
-  });
+    setConnectionStatus('Preparing your room and checking network routes…');
+    const network = await loadIceConfiguration();
+    relayAvailable = network.relayReady;
 
-  peer.on('error', function (error) {
-    console.error('PeerJS error:', error);
-    el.connectButton.disabled = false;
+    peer = new Peer(playerId, {
+      debug: 2,
+      config: network.config
+    });
 
-    const messages = {
-      'peer-unavailable': 'That player code is not online. Check the code and try again.',
-      'unavailable-id': 'That player code is already in use. Choose a different code.',
-      'invalid-id': 'That player code is not valid. Return and choose another one.',
-      'network': 'A network issue stopped the connection. Check your internet and try again.',
-      'browser-incompatible': 'This browser does not support the connection features needed for online play.'
-    };
-    const message = messages[error.type] || 'Something went wrong while connecting. Please try again.';
-    setConnectionStatus(message, 'error');
-    showToast(message, 'error');
-  });
+    peerStartupTimer = window.setTimeout(function () {
+      if (peer && !peer.open) {
+        setConnectionStatus('The connection service is taking too long to respond. Check internet access and reload.', 'error');
+      }
+    }, 15000);
+
+    peer.on('open', function (id) {
+      window.clearTimeout(peerStartupTimer);
+      peerStartupTimer = null;
+      el.playerID.textContent = id;
+      const relayMessage = relayAvailable ?
+        ' A backup relay is ready.' :
+        ' Direct connection is available, but this deployment has no TURN relay configured.';
+      setConnectionStatus('Your room is ready. Share your code with a friend.' + relayMessage, 'ready');
+    });
+
+    peer.on('connection', function (conn) {
+      if (connection && connection.open) {
+        conn.close();
+        return;
+      }
+      attachConnection(conn, 'black');
+    });
+
+    peer.on('disconnected', function () {
+      setConnectionStatus('Reconnecting to the connection service…');
+      try {
+        peer.reconnect();
+      } catch (error) {
+        console.error('Peer reconnect failed:', error);
+        setConnectionStatus('Could not reconnect. Reload this page to try again.', 'error');
+      }
+    });
+
+    peer.on('error', function (error) {
+      console.error('PeerJS error:', error);
+      el.connectButton.disabled = false;
+
+      const messages = {
+        'peer-unavailable': 'That player code is not online. Check the code and try again.',
+        'unavailable-id': 'That player code is already in use. Choose a different code.',
+        'invalid-id': 'That player code is not valid. Return to the room and choose another one.',
+        'network': 'Could not reach the PeerJS signaling service. Both devices need internet access.',
+        'socket-error': 'The signaling connection was blocked or interrupted by the network.',
+        'server-error': 'The PeerJS signaling service returned an error. Please retry.',
+        'webrtc': 'The browser could not create a WebRTC connection. Update the browser and retry.',
+        'browser-incompatible': 'This browser does not support the connection features needed for online play.'
+      };
+      const message = messages[error.type] || 'Something went wrong while connecting. Please try again.';
+      if (connection && !connection.open &&
+          ['peer-unavailable', 'network', 'socket-error', 'webrtc'].includes(error.type)) {
+        failPendingConnection(connection, message);
+        return;
+      }
+      setConnectionStatus(message, 'error');
+      showToast(message, 'error');
+    });
+  }
+
+  initializePeer();
 
   window.addEventListener('resize', function () {
     if (board) board.resize();
