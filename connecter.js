@@ -745,7 +745,7 @@
 
     GameClock.configure(selectedTimeControl);
     updateTimeControlUi();
-    const restoredClock = perspective === 'local' ?
+    const restoredClock = perspective === 'local' && snapshot.gameStarted && !snapshot.gameOver ?
       adjustedClockState(snapshot.clockState, snapshot.clockCapturedAt) :
       snapshot.clockState;
     if (!GameClock.start(restoredClock)) return null;
@@ -2031,6 +2031,8 @@
         knownMove.to === packet.to &&
         (!knownMove.promotion || knownMove.promotion === packet.promotion);
       if (matchesKnownMove && packet.moveId) {
+        // A previous storage write may have failed. Retry it before acknowledging.
+        if (!persistGameSession()) return;
         sendPacket({
           type: 'move-ack',
           gameId: gameId,
@@ -2140,7 +2142,7 @@
   }
 
   function isPlayersTurn() {
-    return !!connection && connection.open && gameStarted && !gameOver &&
+    return !!gameId && !!connection && connection.open && gameStarted && !gameOver &&
       game.turn() === sideCode(myColour);
   }
 
@@ -2791,9 +2793,12 @@
       clockState: GameClock.snapshot(),
       clockCapturedAt: Date.now()
     };
+    // Save the session before the first game-start packet leaves this browser.
+    persistGameSession();
     if (!sendPacket(packet)) {
       gameStarted = false;
       GameClock.stop();
+      persistGameSession();
       return;
     }
     addChatMessage('Remote Chess', 'The clocks are running. Good luck!', 'system');
