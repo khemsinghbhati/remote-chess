@@ -2537,58 +2537,183 @@
     processSquareTap(getSquareFromTarget(event.target));
   }
 
+  function findTouchById(touchList, identifier) {
+    if (!touchList) return null;
+    for (let index = 0; index < touchList.length; index += 1) {
+      if (touchList[index].identifier === identifier) return touchList[index];
+    }
+    return null;
+  }
+
+  function updateTouchDragPreview(gesture, touch) {
+    if (!gesture || !gesture.dragging || !touch) return;
+
+    if (gesture.ghost) {
+      gesture.ghost.style.left = touch.clientX + 'px';
+      gesture.ghost.style.top = touch.clientY + 'px';
+    }
+
+    clearHoverHighlights();
+    if (gesture.square) {
+      const origin = el.myBoard.querySelector('.square-' + gesture.square);
+      if (origin) origin.classList.add('square-hover-origin');
+    }
+
+    const destination = getSquareFromPoint(touch.clientX, touch.clientY);
+    gesture.destination = destination;
+    if (destination && destination !== gesture.square) {
+      const destinationElement = el.myBoard.querySelector('.square-' + destination);
+      const targetPiece = game.get(destination);
+      if (destinationElement) {
+        destinationElement.classList.add(
+          targetPiece && targetPiece.color !== sideCode(myColour) ?
+            'square-hover-capture' : 'square-hover-target'
+        );
+      }
+    }
+  }
+
+  function startTouchPieceDrag(gesture, touch) {
+    if (!gesture || gesture.dragging || !gesture.sourceImage) return false;
+
+    const rect = gesture.sourceImage.getBoundingClientRect();
+    const ghost = gesture.sourceImage.cloneNode(true);
+    ghost.removeAttribute('id');
+    ghost.classList.add('touch-drag-ghost');
+    ghost.style.position = 'fixed';
+    ghost.style.left = touch.clientX + 'px';
+    ghost.style.top = touch.clientY + 'px';
+    ghost.style.width = rect.width + 'px';
+    ghost.style.height = rect.height + 'px';
+    ghost.style.maxWidth = 'none';
+    ghost.style.maxHeight = 'none';
+    ghost.style.margin = '0';
+    ghost.style.zIndex = '10000';
+    ghost.style.opacity = '0.96';
+    ghost.style.transform = 'translate(-50%, -50%) scale(1.06)';
+    ghost.style.pointerEvents = 'none';
+    ghost.style.objectFit = 'contain';
+    document.body.appendChild(ghost);
+
+    gesture.dragging = true;
+    gesture.ghost = ghost;
+    gesture.sourceOpacity = gesture.sourceImage.style.opacity;
+    gesture.sourceImage.style.opacity = '0.22';
+    updateTouchDragPreview(gesture, touch);
+    return true;
+  }
+
+  function cleanupTouchPieceDrag(gesture) {
+    if (!gesture) return;
+    if (gesture.ghost && gesture.ghost.parentNode) {
+      gesture.ghost.parentNode.removeChild(gesture.ghost);
+    }
+    if (gesture.sourceImage) {
+      gesture.sourceImage.style.opacity = gesture.sourceOpacity || '';
+    }
+    clearHoverHighlights();
+  }
+
   function handleBoardTouchStart(event) {
     if (event.cancelable) event.preventDefault();
     event.stopPropagation();
 
     if (event.touches.length !== 1) {
+      cleanupTouchPieceDrag(activeBoardTouch);
       activeBoardTouch = null;
       return;
     }
 
     const touch = event.touches[0];
-    const target = document.elementFromPoint(touch.clientX, touch.clientY);
+    const square = getSquareFromPoint(touch.clientX, touch.clientY) ||
+      getSquareFromTarget(document.elementFromPoint(touch.clientX, touch.clientY) || event.target);
+    const piece = square ? game.get(square) : null;
+    const squareElement = square ? el.myBoard.querySelector('.square-' + square) : null;
+    const sourceImage = squareElement ? squareElement.querySelector('img') : null;
+
     activeBoardTouch = {
-      square: getSquareFromTarget(target || event.target),
+      identifier: touch.identifier,
+      square: square,
       startX: touch.clientX,
-      startY: touch.clientY
+      startY: touch.clientY,
+      sourceImage: piece && piece.color === sideCode(myColour) && isPlayersTurn() ?
+        sourceImage : null,
+      dragging: false,
+      ghost: null,
+      sourceOpacity: '',
+      destination: null
     };
   }
 
   function handleBoardTouchMove(event) {
-    if (!activeBoardTouch) return;
+    const gesture = activeBoardTouch;
+    if (!gesture) return;
     if (event.cancelable) event.preventDefault();
     event.stopPropagation();
+
+    const touch = findTouchById(event.touches, gesture.identifier);
+    if (!touch) return;
+
+    const distance = Math.hypot(
+      touch.clientX - gesture.startX,
+      touch.clientY - gesture.startY
+    );
+    if (!gesture.dragging && distance > 12 && gesture.sourceImage) {
+      startTouchPieceDrag(gesture, touch);
+    }
+    if (gesture.dragging) updateTouchDragPreview(gesture, touch);
   }
 
   function handleBoardTouchEnd(event) {
-    if (!activeBoardTouch) return;
+    const gesture = activeBoardTouch;
+    if (!gesture) return;
     if (event.cancelable) event.preventDefault();
     event.stopPropagation();
 
-    const touch = event.changedTouches && event.changedTouches[0];
-    const start = activeBoardTouch;
+    const touch = findTouchById(event.changedTouches, gesture.identifier);
     activeBoardTouch = null;
     suppressBoardClickUntil = Date.now() + 500;
-    if (!touch || !start.square) return;
+    if (!touch) {
+      cleanupTouchPieceDrag(gesture);
+      return;
+    }
 
     const distance = Math.hypot(
-      touch.clientX - start.startX,
-      touch.clientY - start.startY
+      touch.clientX - gesture.startX,
+      touch.clientY - gesture.startY
     );
-    const target = document.elementFromPoint(touch.clientX, touch.clientY);
-    const endSquare = getSquareFromTarget(target);
 
-    // Mobile movement is deliberately tap-based: tap a friendly piece to
-    // select it, then tap another square to move. Finger drags do not move.
-    if (distance <= 14 && endSquare === start.square) {
-      processSquareTap(start.square);
+    if (gesture.dragging) {
+      const destination = getSquareFromPoint(touch.clientX, touch.clientY);
+      cleanupTouchPieceDrag(gesture);
+
+      if (destination && destination !== gesture.square) {
+        const move = playMove(gesture.square, destination, true);
+        if (move) {
+          if (board) board.position(game.fen());
+          updateHighlights();
+          return;
+        }
+      }
+
+      // Invalid drops, drops outside the board, and drops back on the source
+      // all restore the authoritative position without consuming a move.
+      if (board) board.position(game.fen());
+      updateHighlights();
+      return;
+    }
+
+    // A short touch remains the original tap-select / tap-destination gesture.
+    const endSquare = getSquareFromPoint(touch.clientX, touch.clientY);
+    if (distance <= 14 && endSquare === gesture.square) {
+      processSquareTap(gesture.square);
     }
   }
 
   function handleBoardTouchCancel(event) {
     if (event.cancelable) event.preventDefault();
     event.stopPropagation();
+    cleanupTouchPieceDrag(activeBoardTouch);
     activeBoardTouch = null;
     suppressBoardClickUntil = Date.now() + 500;
   }
