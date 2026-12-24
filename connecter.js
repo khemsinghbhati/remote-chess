@@ -57,6 +57,7 @@
   let opponentId = '';
   let myColour = 'white';
   let game = new Chess();
+  let currentPly = 0;
   let board = null;
   let gameOver = false;
   let selectedSquare = null;
@@ -181,6 +182,7 @@
     conn.on('open', function () {
       if (connection !== conn) return;
       game = new Chess();
+      currentPly = 0;
       gameOver = false;
       pendingRematchId = null;
       incomingRematchId = null;
@@ -307,7 +309,7 @@
         break;
 
       case 'sync-request':
-        sendPacket({ type: 'state', fen: game.fen(), moveCount: game.history().length });
+        sendPacket({ type: 'state', fen: game.fen(), history: game.history() });
         break;
 
       case 'state':
@@ -328,7 +330,7 @@
       return;
     }
 
-    const expectedPly = game.history().length + 1;
+    const expectedPly = currentPly + 1;
     if (typeof packet.ply === 'number' && packet.ply !== expectedPly) {
       sendPacket({ type: 'sync-request' });
       return;
@@ -344,6 +346,7 @@
       return;
     }
 
+    currentPly += 1;
     lastMove = { from: move.from, to: move.to };
     selectedSquare = null;
     if (board) board.position(game.fen());
@@ -353,10 +356,15 @@
   }
 
   function receiveState(packet) {
-    if (typeof packet.fen !== 'string' || packet.fen.length > 120) return;
+    if (typeof packet.fen !== 'string' || packet.fen.length > 120 ||
+        !Array.isArray(packet.history) || packet.history.length > 600) return;
     const replacement = new Chess();
-    if (!replacement.load(packet.fen)) return;
+    for (const san of packet.history) {
+      if (typeof san !== 'string' || san.length > 20 || !replacement.move(san)) return;
+    }
+    if (replacement.fen() !== packet.fen) return;
     game = replacement;
+    currentPly = packet.history.length;
     lastMove = null;
     selectedSquare = null;
     gameOver = false;
@@ -381,7 +389,11 @@
   function onDrop(source, target) {
     suppressBoardClickUntil = Date.now() + 250;
     const move = playMove(source, target, true);
-    if (!move) return 'snapback';
+    if (!move) {
+      selectedSquare = null;
+      updateHighlights();
+      return 'snapback';
+    }
     return undefined;
   }
 
@@ -442,6 +454,7 @@
     const move = game.move({ from: from, to: to, promotion: promotionChoice });
     if (!move) return null;
 
+    currentPly += 1;
     lastMove = { from: move.from, to: move.to };
     selectedSquare = null;
     sendPacket({
@@ -449,7 +462,7 @@
       from: move.from,
       to: move.to,
       promotion: move.promotion || promotionChoice,
-      ply: game.history().length
+      ply: currentPly
     });
     if (!fromDrag && board) board.position(game.fen());
     updateHighlights();
@@ -496,7 +509,7 @@
       return;
     }
 
-    const moveNumber = Math.floor(game.history().length / 2) + 1;
+    const moveNumber = Math.floor(currentPly / 2) + 1;
     el.moveCount.textContent = 'Move ' + moveNumber;
     const myTurn = isPlayersTurn();
     el.turnStatus.textContent = myTurn ? 'Your move' : 'Friend’s move';
@@ -623,6 +636,7 @@
     incomingRematchId = null;
     myColour = otherColour(myColour);
     game = new Chess();
+    currentPly = 0;
     gameOver = false;
     lastMove = null;
     selectedSquare = null;
