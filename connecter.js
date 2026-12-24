@@ -1855,7 +1855,7 @@
     incomingRematchConfig = null;
     el.rematchPrompt.hidden = true;
     el.gameOverCard.hidden = false;
-    pingAndBounce(el.gameOverCard);
+    bounceElement(el.gameOverCard);
     sendPacket({ type: 'rematch-decline', requestId: requestId });
     addChatMessage('Remote Chess', 'You declined the rematch.', 'system');
   }
