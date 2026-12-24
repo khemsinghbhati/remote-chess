@@ -756,6 +756,14 @@
     }
     try {
       const snapshot = createGameSnapshot();
+      // snapshot() ticks the clock and can synchronously end the game.
+      // Re-check lifecycle after taking it so a timeout cannot re-save a
+      // completed match immediately after finishGame removed its snapshot.
+      if (!gameStarted || gameOver) {
+        localStorage.removeItem(GAME_SESSION_STORAGE_KEY);
+        savedGameSession = null;
+        return false;
+      }
       snapshot.pendingMoves = pendingMovePackets.slice(0, 30);
       localStorage.setItem(GAME_SESSION_STORAGE_KEY, JSON.stringify(snapshot));
       savedGameSession = snapshot;
@@ -1724,6 +1732,11 @@
       el.rematchButton.disabled = false;
       el.drawPrompt.hidden = true;
       el.promotionPanel.hidden = false;
+      promotionChoice = 'q';
+      el.promotionPanel.querySelectorAll('[data-promotion]').forEach(function (button) {
+        button.setAttribute('aria-pressed', button.dataset.promotion === 'q' ? 'true' : 'false');
+      });
+      clearBoardAnnotations();
       el.rematchStatus.textContent = '';
       el.incomingChallengePrompt.hidden = true;
       if (board) {
@@ -2441,6 +2454,15 @@
     const key = from + '>' + to;
     if (boardArrows.has(key)) boardArrows.delete(key);
     else boardArrows.set(key, { from: from, to: to });
+    renderBoardAnnotations();
+  }
+
+  function clearBoardAnnotations() {
+    markedSquares.clear();
+    boardArrows.clear();
+    el.myBoard.querySelectorAll('.square-user-marked').forEach(function (square) {
+      square.classList.remove('square-user-marked');
+    });
     renderBoardAnnotations();
   }
 
@@ -3432,6 +3454,7 @@
     el.promotionPanel.querySelectorAll('[data-promotion]').forEach(function (button) {
       button.setAttribute('aria-pressed', button.dataset.promotion === 'q' ? 'true' : 'false');
     });
+    clearBoardAnnotations();
     el.rematchStatus.textContent = '';
     el.opponentColour.textContent = otherColour(myColour).charAt(0).toUpperCase() + otherColour(myColour).slice(1);
     el.yourColour.textContent = myColour.charAt(0).toUpperCase() + myColour.slice(1);
