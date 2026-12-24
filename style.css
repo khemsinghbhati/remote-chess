@@ -197,12 +197,6 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .game-shell { padding-top: 28px; }
 .game-heading { display: flex; align-items: end; justify-content: space-between; gap: 22px; margin-bottom: 23px; }
 .game-heading .eyebrow { margin-bottom: 9px; }
-.turn-card {
-  display: flex; align-items: center; gap: 12px; min-width: 174px; padding: 12px 16px;
-  border: 1px solid #e9e8db; border-radius: 16px; background: rgba(255,253,248,.85);
-}
-.turn-sparkle { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 12px; background: var(--butter); color: #a18b51; font-size: 1.2rem; }
-.turn-card strong { display: block; color: var(--green-dark); font-family: "Fredoka", sans-serif; font-size: 1.02rem; }
 .game-layout { display: grid; grid-template-columns: minmax(360px, 1.22fr) minmax(300px, .78fr); align-items: start; gap: 22px; }
 .board-card { padding: 20px; }
 .player-strip { display: flex; align-items: center; gap: 11px; min-height: 48px; }
@@ -296,7 +290,10 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 #myBoard .black-3c85d { background: #a9c3ac !important; }
 #myBoard .square-55d63 { transition: background-color .12s ease; }
 #myBoard .square-55d63.selected-square { box-shadow: inset 0 0 0 4px #df91a0; }
-#myBoard .square-55d63.last-move { background-image: linear-gradient(rgba(248, 218, 163, .34), rgba(248, 218, 163, .34)); }
+#myBoard .square-55d63.last-move {
+  background-image: linear-gradient(rgba(190, 218, 160, .52), rgba(190, 218, 160, .52));
+  box-shadow: inset 0 0 0 2px rgba(91, 132, 75, .52);
+}
 #myBoard .square-55d63.in-check { background: #e99da5 !important; }
 .board-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-top: 10px; color: #a1a095; font-size: .7rem; }
 .board-foot-note { display: inline-flex; align-items: center; gap: 7px; }
@@ -389,13 +386,15 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   .game-shell { padding-top: 22px; }
   .game-heading { align-items: flex-start; flex-direction: column; margin-bottom: 16px; }
   .game-heading h1 { font-size: 2.2rem; }
-  .turn-card { width: 100%; }
   .game-layout { gap: 13px; }
   .board-card { padding: 12px; border-radius: 18px; }
   .board-frame { padding: 5px; margin: 8px auto; border-radius: 12px; }
   .player-strip { min-height: 42px; }
   .player-avatar { width: 33px; height: 33px; border-radius: 11px; font-size: 1.2rem; }
-  .side-column { grid-template-columns: 1fr; }
+  .side-column { display: contents; }
+  .controls-card { grid-row: 2; }
+  .moves-card { grid-row: 3; }
+  .chat-card { grid-row: 4; }
   .controls-card, .chat-card { padding: 17px; }
   .chat-log { height: 190px; }
   .app-footer { padding-top: 20px; font-size: .66rem; }
