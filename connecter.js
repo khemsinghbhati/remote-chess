@@ -6,7 +6,7 @@
   'use strict';
 
   const playerId = (localStorage.getItem('myID') || '').trim();
-  if (!/^[A-Za-z0-9_-]{3,24}$/.test(playerId)) {
+  if (!/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/.test(playerId)) {
     window.location.replace('index.html');
     return;
   }
@@ -626,7 +626,7 @@
 
   function connectToOpponent(rawId) {
     const targetId = safeText(rawId.trim(), 24);
-    if (!/^[A-Za-z0-9_-]{3,24}$/.test(targetId)) {
+    if (!/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/.test(targetId)) {
       el.connectError.classList.add('visible');
       el.toConnectID.setAttribute('aria-invalid', 'true');
       el.toConnectID.focus();
@@ -1468,7 +1468,7 @@
 
       if (response.ok) {
         const payload = await response.json();
-        const suppliedServers = payload && Array.isArray(payload.iceServers) ? payload.iceServers : [];
+        const suppliedServers = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.iceServers) ? payload.iceServers : []);
         const validServers = suppliedServers.filter(isUsableIceServer);
         const includesTurn = validServers.some(function (server) {
           const urls = Array.isArray(server.urls) ? server.urls : [server.urls || server.url];
