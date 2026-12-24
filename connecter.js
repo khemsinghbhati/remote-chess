@@ -116,7 +116,8 @@
   let nativeFallbackPending = null;
   let nativeFallbackWaitTimer = null;
   const nativeConnections = new Map();
-  const nativeSignalSuffix = '-rcnative';
+  // '~' is outside the player-code alphabet, preventing collision with another player's primary PeerJS ID.
+  const nativeSignalSuffix = '~rcnative';
   const nativeDataChannelLabel = 'remote-chess-native-v1';
   let pendingRematchConfig = null;
   let incomingRematchConfig = null;
