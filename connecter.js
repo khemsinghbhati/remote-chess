@@ -1169,7 +1169,8 @@
       pointerId: event.pointerId,
       square: square,
       startX: event.clientX,
-      startY: event.clientY
+      startY: event.clientY,
+      selectedBeforeClick: selectedSquare
     };
   }
 
@@ -1195,6 +1196,11 @@
     // synthetic click event so each physical click is processed exactly once.
     suppressBoardClickUntil = Date.now() + 600;
     window.setTimeout(function () {
+      // Chessboard.js may have called onDragStart/onDrop for this same click.
+      // Restore the selection state from before the pointer press so a click
+      // on the selected piece deselects it, and a click on another own piece
+      // changes selection instead of losing the original source square.
+      selectedSquare = gesture.selectedBeforeClick;
       clearHoverHighlights();
       processSquareTap(gesture.square);
     }, 0);
