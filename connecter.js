@@ -2005,7 +2005,8 @@
   }
 
   function connectToOpponent(rawId) {
-    const targetId = safeText(rawId.trim(), 64);
+    if (connection || incomingChallenge || pendingChallenge) return;
+    const targetId = safeText((rawId || '').trim(), 64);
     if (!/^[A-Za-z0-9]{1,64}$/.test(targetId)) {
       el.connectError.classList.add('visible');
       el.toConnectID.setAttribute('aria-invalid', 'true');
@@ -2028,8 +2029,16 @@
     clearNativeFallbackWaitTimer();
     el.connectButton.disabled = true;
     setConnectionStatus('Sending your invite to ' + targetId + '…');
-    const conn = peer.connect(targetId, { reliable: true });
-    attachConnection(conn, 'outgoing');
+    try {
+      const conn = peer.connect(targetId, { reliable: true });
+      if (!conn) throw new Error('PeerJS did not create a data connection.');
+      attachConnection(conn, 'outgoing');
+    } catch (error) {
+      console.error('Could not create the peer connection:', error);
+      el.connectButton.disabled = false;
+      setConnectionStatus('Could not start the connection. Please retry.', 'error');
+      showToast('Could not start the connection.', 'error');
+    }
   }
 
   function handlePacket(packet) {
@@ -2062,11 +2071,17 @@
           setConnectionStatus('The incoming challenge contains invalid game settings.', 'error');
           break;
         }
+        if (gameId && gameStarted && !gameOver) {
+          sendPacket({ type: 'challenge-rejected', challengeId: packet.challengeId });
+          break;
+        }
+        showConnectView();
         incomingChallenge = {
           id: packet.challengeId,
           timeControl: control,
           inviterColour: packet.inviterColour
         };
+        updatePreGameControls();
         el.connectButton.disabled = true;
         el.incomingChallengeTitle.textContent = (opponentId || 'Your friend') + ' challenged you.';
         el.incomingChallengeDetails.textContent =
@@ -2088,9 +2103,12 @@
           pendingChallenge = null;
           GameClock.configure(selectedTimeControl);
           updateTimeControlUi();
-          setConnectedUi();
+          setConnectedUi(true);
           pingAndBounce(el.youStrip);
-          sendPacket({ type: 'ready', protocol: 4, matchToken: activeMatchToken });
+          if (!sendPacket({ type: 'ready', protocol: 4, matchToken: activeMatchToken })) {
+            failPendingConnection(connection, 'The game handshake could not be completed.');
+            break;
+          }
           if (readyReceived && myColour === 'white') startAuthoritativeGame();
         }
         break;
@@ -2111,7 +2129,8 @@
         break;
 
       case 'ready':
-        if (packet.protocol === 4 && packet.matchToken === activeMatchToken &&
+        if (connection && connection.open && !pendingChallenge && !incomingChallenge &&
+            packet.protocol === 4 && packet.matchToken === activeMatchToken &&
             activeMatchToken && !gameOver && !gameStarted && !readyReceived) {
           readyReceived = true;
           if (myColour === 'white') startAuthoritativeGame();
@@ -2119,8 +2138,9 @@
         break;
 
       case 'game-start':
-        if (packet.protocol === 4 && myColour === 'black' && !gameOver && !gameStarted &&
-            typeof packet.gameId === 'string' &&
+        if (connection && connection.open && readyReceived && !pendingChallenge &&
+            !incomingChallenge && packet.protocol === 4 && myColour === 'black' &&
+            !gameOver && !gameStarted && typeof packet.gameId === 'string' &&
             (!gameId || packet.gameId === gameId) &&
             packet.matchToken === activeMatchToken) {
           const receivedControl = normalizeTimeControl(packet.timeControl);
@@ -3560,21 +3580,31 @@
   function acceptIncomingChallenge() {
     if (!incomingChallenge || !connection || !connection.open) return;
     const challenge = incomingChallenge;
+    // Acknowledge before mutating UI/global state so a failed send leaves the
+    // invitation available for retry instead of half-accepting the challenge.
+    if (!sendPacket({
+      type: 'challenge-accepted',
+      protocol: 4,
+      challengeId: challenge.id
+    })) {
+      setConnectionStatus('The challenge acceptance could not be sent. Please retry.', 'error');
+      return;
+    }
+
     myColour = otherColour(challenge.inviterColour);
     selectedTimeControl = challenge.timeControl;
     incomingChallenge = null;
     activeMatchToken = challenge.id;
     el.incomingChallengePrompt.hidden = true;
+    GameClock.stop();
     GameClock.configure(selectedTimeControl);
     updateTimeControlUi();
-    setConnectedUi();
-    if (!sendPacket({
-      type: 'challenge-accepted',
-      protocol: 4,
-      challengeId: challenge.id
-    })) return;
+    updatePreGameControls();
+    setConnectedUi(true);
     bounceElement(el.youStrip);
-    sendPacket({ type: 'ready', protocol: 4, matchToken: activeMatchToken });
+    if (!sendPacket({ type: 'ready', protocol: 4, matchToken: activeMatchToken })) {
+      failPendingConnection(connection, 'The game handshake could not be completed.');
+    }
   }
 
   function declineIncomingChallenge() {
@@ -4043,8 +4073,12 @@
         initializeNativeSignaling();
       }
 
-      el.playerID.textContent = id;
-      el.copyIDButton.disabled = false;
+      el.playerID.textContent = id || 'Assigning your code…';
+      el.copyIDButton.disabled = !id;
+      if (connection && connection.open) {
+        setConnectionStatus('You are connected with ' + opponentId + '. Have a lovely game!', 'success');
+        return;
+      }
       if (gameId && gameStarted && !gameOver && savedGameSession && savedGameSession.opponentId) {
         el.toConnectID.value = savedGameSession.opponentId;
         if (playerId < savedGameSession.opponentId) {
@@ -4061,15 +4095,35 @@
     });
 
     peer.on('connection', function (conn) {
-      if (connection && (connection.open || connection.isNativeFallback)) {
-        if (gameId && opponentId === conn.peer) {
-          const staleConnection = connection;
+      if (connection && connection !== conn) {
+        if (connection.open || connection.isNativeFallback) {
+          if (gameOver && !gameStarted) {
+            const completedConnection = connection;
+            connection = null;
+            connectionRole = null;
+            try { completedConnection.close(); } catch (error) {}
+            clearActiveGameSession();
+            opponentId = '';
+          } else if (gameId && opponentId === conn.peer) {
+            const staleConnection = connection;
+            connection = null;
+            connectionRole = null;
+            try { staleConnection.close(); } catch (error) {}
+          } else {
+            conn.close();
+            return;
+          }
+        } else {
+          // When both peers dial each other, the lower player code keeps its
+          // outgoing connection and the higher code yields to the incoming one.
+          if (connectionRole === 'outgoing' && playerId < conn.peer) {
+            conn.close();
+            return;
+          }
+          const stalePending = connection;
           connection = null;
           connectionRole = null;
-          try { staleConnection.close(); } catch (error) {}
-        } else {
-          conn.close();
-          return;
+          try { stalePending.close(); } catch (error) {}
         }
       }
       if (nativeFallbackPending && nativeFallbackPending.targetId === conn.peer) {
@@ -4092,7 +4146,9 @@
 
     peer.on('error', function (error) {
       console.error('PeerJS error:', error);
-      el.connectButton.disabled = false;
+      if (!connection && !incomingChallenge && !pendingChallenge) {
+        el.connectButton.disabled = false;
+      }
 
       const messages = {
         'peer-unavailable': 'That player code is not online. Check the code and try again.',
