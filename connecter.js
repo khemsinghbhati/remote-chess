@@ -3436,6 +3436,7 @@
 
   function handleBoardTouchStart(event) {
     if (!isBoardInteractive()) {
+      cleanupTouchPieceDrag(activeBoardTouch);
       activeBoardTouch = null;
       return;
     }
@@ -3475,6 +3476,11 @@
   function handleBoardTouchMove(event) {
     const gesture = activeBoardTouch;
     if (!gesture) return;
+    if (!isBoardInteractive()) {
+      cleanupTouchPieceDrag(gesture);
+      activeBoardTouch = null;
+      return;
+    }
     if (event.cancelable) event.preventDefault();
     event.stopPropagation();
 
