@@ -68,7 +68,8 @@
   let connection = null;
   let connectionAttemptTimer = null;
   let peerStartupTimer = null;
-  const localNetworkOnly = localStorage.getItem('remoteChessLanOnly') === 'true';  let opponentId = '';
+  const localNetworkOnly = localStorage.getItem('remoteChessLanOnly') === 'true';
+  let opponentId = '';
   let myColour = 'white';
   let game = new Chess();
   let currentPly = 0;
