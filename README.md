@@ -11,7 +11,7 @@ To publish it, enable GitHub Pages once in **Settings → Pages → Build and de
 ## Features
 
 - Private player codes, challenge acceptance, and selectable White, Black, or Random colour preferences.
-- Peer-to-peer connection using PeerJS / WebRTC.
+- Automatic PeerJS/WebRTC connections with an independent native WebRTC fallback.
 - Legal chess moves powered by Chess.js.
 - Drag-and-drop and click-to-move controls.
 - Pawn promotion, check highlighting, checkmate and draw detection.
@@ -33,17 +33,17 @@ The app keeps the original lightweight client-side architecture:
 | [Chess.js](https://github.com/jhlywa/chess.js) | Chess rules and game state |
 | [PeerJS](https://peerjs.com/) | Peer-to-peer connection and message transport |
 
-Each browser maintains its own Chess.js game state. Legal moves and game events are exchanged over a PeerJS data connection; there is no custom application server.
+Each browser maintains its own Chess.js game state. The original PeerJS data connection is tried first. If it fails before opening, the app creates a native RTCPeerConnection and ordered RTCDataChannel directly; its SDP and ICE candidates are exchanged through a second PeerServer signaling WebSocket identity. The native fallback bypasses the PeerJS data-connection wrapper while keeping the existing game packet protocol unchanged.
 
 ## Direct peer-to-peer networking
 
-Remote Chess uses PeerJS only for the signaling handshake that lets two player codes find each other. Chess moves and chat travel directly between the two browsers over a WebRTC data channel; the app does not use a TURN relay or a server to carry game data.
+Remote Chess automatically checks local host candidates and server-reflexive candidates from Google and Cloudflare STUN endpoints. It also restores the two TURN relay endpoints published in PeerJS's own default ICE configuration. Direct LAN or internet routes are preferred when available; a TURN candidate is used only when the browser selects a relay path.
 
-The app automatically gathers local host candidates and server-reflexive candidates from multiple public STUN endpoints (Google and Cloudflare). ICE checks all gathered paths and prefers a working direct route; a small candidate pool is pre-gathered to reduce setup delays. This improves route discovery when an individual STUN endpoint is blocked or unavailable.
+If the PeerJS data-connection handshake fails before opening, the app automatically starts a separate native WebRTC implementation. It creates RTCPeerConnection and RTCDataChannel directly, and exchanges SDP offers/answers and ICE candidates over a second PeerServer WebSocket identity. It does not use PeerJS's Peer or DataConnection classes for this fallback, and it keeps the same chess/challenge packet protocol as the primary path.
 
-STUN only discovers addresses; it does not relay data. If a campus or guest Wi-Fi network isolates clients, blocks every direct peer-to-peer route, or blocks the necessary UDP traffic, a TURN relay is required. A static public GitHub Pages app cannot create a TURN relay or mint authenticated TURN credentials by itself, so those network policies cannot be bypassed from browser code alone. The app must not claim that every network can be traversed without a properly provisioned relay service.
+A TURN relay is not a direct peer-to-peer path: it forwards encrypted WebRTC packets when direct routes cannot work. The built-in PeerJS TURN endpoints use shared public credentials and are best-effort; availability, rate limits, and firewall policy are outside this app's control. If a campus network isolates clients and blocks both direct ICE and the available TURN endpoints, a browser-only app cannot bypass that network policy without another reachable relay service.
 
-PeerJS's public signaling service is still needed to exchange the initial connection handshake, so both devices need internet access. It does not carry the chess moves or chat after the direct data channel opens. The browser logs selected ICE candidate types without logging private IP addresses, which helps diagnose direct connection failures.
+PeerServer is still used for presence/signaling only. The native fallback uses its WebSocket message broker to exchange connection descriptions and ICE candidates; the actual game packets flow over the WebRTC data channel, either directly or through the selected TURN relay. The browser logs selected ICE candidate types without logging private IP addresses.
 
 ## Run locally
 
