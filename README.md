@@ -10,15 +10,15 @@ To publish it, enable GitHub Pages once in **Settings → Pages → Build and de
 
 ## Features
 
-- Private player codes and direct invitations.
+- Private player codes, challenge acceptance, and selectable White, Black, or Random colour preferences.
 - Peer-to-peer connection using PeerJS / WebRTC.
 - Legal chess moves powered by Chess.js.
 - Drag-and-drop and click-to-move controls.
 - Pawn promotion, check highlighting, checkmate and draw detection.
-- In-game chat, draw offers, resignation and rematches.
+- In-game chat, draw offers, resignation, and rematches with fresh time-control and colour choices.
 - Move, capture, castling, check, game-over and chat notification sounds with a mute toggle.
 - Hover previews of legal destinations and captures; mouse click/tap to select a piece and click/tap its destination on PC or mobile; right-click square markers and right-drag arrows.
-- Preset or custom chess clocks (minutes + per-move increment), synchronized between players and reset on rematch.
+- Preset or custom chess clocks (minutes + per-move increment), synchronized between players for each game.
 - Responsive, pastel chess-room interface.
 
 ## How it works
