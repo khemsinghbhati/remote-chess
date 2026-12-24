@@ -507,8 +507,11 @@
     // Left-button clicks use the same select-then-destination behavior as
     // mobile taps. Real mouse drags are left to Chessboard.js.
     el.myBoard.addEventListener('pointerdown', handleBoardLeftPointerDown, true);
-    el.myBoard.addEventListener('pointerup', handleBoardLeftPointerUp, true);
-    el.myBoard.addEventListener('pointercancel', handleBoardLeftPointerCancel, true);
+    // Chessboard.js places a temporary drag image on <body> as soon as a
+    // piece is pressed. That image can receive pointerup outside #myBoard.
+    // Listen at window level so piece clicks are still observed.
+    window.addEventListener('pointerup', handleBoardLeftPointerUp, true);
+    window.addEventListener('pointercancel', handleBoardLeftPointerCancel, true);
 
     window.requestAnimationFrame(function () {
       if (board) board.resize();
@@ -906,6 +909,21 @@
     return squareClass ? squareClass.slice(7) : null;
   }
 
+  // Resolve a square by its visible rectangle rather than the hit-test target.
+  // Chessboard.js temporarily moves a dragged-piece image to <body>, where it
+  // can sit above the square that the user is clicking.
+  function getSquareFromPoint(x, y) {
+    const squares = el.myBoard.querySelectorAll('.square-55d63');
+    for (let i = 0; i < squares.length; i += 1) {
+      const rect = squares[i].getBoundingClientRect();
+      if (x >= rect.left && x < rect.right &&
+          y >= rect.top && y < rect.bottom) {
+        return getSquareFromTarget(squares[i]);
+      }
+    }
+    return null;
+  }
+
   function getSquareCenter(square) {
     if (!annotationBoardElement) return null;
     const squareElement = el.myBoard.querySelector('.square-' + square);
@@ -1180,8 +1198,9 @@
 
     const gesture = activeMouseTap;
     activeMouseTap = null;
-    const target = document.elementFromPoint(event.clientX, event.clientY);
-    const destination = getSquareFromTarget(target);
+    // Do not use elementFromPoint here: Chessboard.js's temporary drag
+    // image can cover the square and is attached outside the board.
+    const destination = getSquareFromPoint(event.clientX, event.clientY);
     const distance = Math.hypot(
       event.clientX - gesture.startX,
       event.clientY - gesture.startY
