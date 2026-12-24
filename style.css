@@ -214,6 +214,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .player-details span { color: #a0a095; font-size: .7rem; }
 .player-tag { margin-left: auto; padding: 5px 9px; border-radius: 99px; background: #f1edf7; color: #86789c; font-size: .6rem; font-weight: 700; letter-spacing: .1em; }
 .you-tag { background: #eaf2e8; color: var(--green); }
+.board-annotation-hint { margin: -2px 4px 12px; color: #969486; text-align: center; font-size: .72rem; line-height: 1.45; }
 .board-frame { width: min(100%, 680px); margin: 12px auto; padding: 8px; border: 1px solid #e9e2d5; border-radius: 16px; background: #fffaf0; box-shadow: inset 0 0 0 3px rgba(255,255,255,.85); }
 #myBoard { width: 100%; }
 /* Touch gestures are handled by the chessboard, not the page scroller. */
