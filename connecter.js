@@ -97,6 +97,7 @@
   let game = new Chess();
   let currentPly = 0;
   let gameId = '';
+  let gameSyncReady = false;
   let savedGameSession = null;
   let pendingMovePackets = [];
   let moveRetryTimer = null;
@@ -716,6 +717,7 @@
     }
     try { localStorage.removeItem(GAME_SESSION_STORAGE_KEY); } catch (error) {}
     gameId = '';
+    gameSyncReady = false;
     savedGameSession = null;
     pendingMovePackets = [];
     gameResult = null;
@@ -738,6 +740,7 @@
     currentPly = snapshot.history.length;
     gameStarted = snapshot.gameStarted && !validated.wasGameOver;
     gameOver = false;
+    gameSyncReady = false;
     gameResult = null;
     pendingMovePackets = perspective === 'local' ? validated.pendingMoves : [];
     lastMove = null;
@@ -861,6 +864,7 @@
     } else {
       const status = applyRemoteGameSnapshot(snapshot, senderColour);
       if (status === 'conflict' || status === 'invalid') {
+        gameSyncReady = false;
         sendPacket({ type: 'sync-request', gameId: gameId });
         return;
       }
@@ -881,6 +885,7 @@
     if (!gameStarted && !gameOver && lastRematchId) {
       sendPacket({ type: 'rematch-ready', protocol: 3, requestId: lastRematchId });
     }
+    gameSyncReady = true;
     flushPendingMovePackets();
     startMoveRetryLoop();
     if (gameStarted && !gameOver) startSessionPersistence();
@@ -1486,6 +1491,7 @@
     nativeFallbackPending = null;
     connection = null;
     connectionRole = null;
+    gameSyncReady = false;
     pendingChallenge = null;
     incomingChallenge = null;
     el.incomingChallengePrompt.hidden = true;
@@ -1539,6 +1545,7 @@
       }
       if (!['disconnected', 'failed', 'closed'].includes(state) ||
           transportRecoveryTimer !== null) return;
+      if (state === 'failed' || state === 'closed') gameSyncReady = false;
       const delay = state === 'disconnected' ? 5000 : 500;
       transportRecoveryTimer = window.setTimeout(function () {
         transportRecoveryTimer = null;
@@ -1610,6 +1617,7 @@
       clearNativeFallbackWaitTimer();
       nativeFallbackPending = null;
       if (gameId && savedGameSession && savedGameSession.opponentId === opponentId) {
+        gameSyncReady = false;
         setConnectedUi();
         el.connectPanel.hidden = true;
         setConnectionStatus('Reconnected. Synchronising the saved board and clocks…', 'ready');
@@ -1690,6 +1698,7 @@
       if (conn.isNativeFallback) nativeConnections.delete(conn.nativeConnectionId);
       connection = null;
       connectionRole = null;
+      gameSyncReady = false;
       pendingChallenge = null;
       incomingChallenge = null;
       el.incomingChallengePrompt.hidden = true;
@@ -1862,6 +1871,7 @@
             break;
           }
           gameStarted = true;
+          gameSyncReady = true;
           gameResult = null;
           addChatMessage('Remote Chess', 'The clocks are running. Good luck!', 'system');
           updateGameUi();
@@ -2016,11 +2026,13 @@
     if (typeof packet.from !== 'string' || !/^[a-h][1-8]$/.test(packet.from) ||
         typeof packet.to !== 'string' || !/^[a-h][1-8]$/.test(packet.to) ||
         !['q', 'r', 'b', 'n'].includes(packet.promotion)) {
+      gameSyncReady = false;
       sendPacket({ type: 'sync-request', gameId: gameId });
       return;
     }
 
     if (!Number.isInteger(packet.ply) || packet.ply < 1) {
+      gameSyncReady = false;
       sendPacket({ type: 'sync-request', gameId: gameId });
       return;
     }
@@ -2055,6 +2067,7 @@
     const expectedPly = currentPly + 1;
     if (packet.ply !== expectedPly ||
         game.turn() !== sideCode(otherColour(myColour))) {
+      gameSyncReady = false;
       sendPacket({ type: 'sync-request', gameId: gameId });
       return;
     }
@@ -2064,21 +2077,25 @@
     if (GameClock.isEnabled() &&
         (!GameClock.canApplyRemoteState(remoteClock) ||
           remoteClock.activeColor !== sideCode(myColour))) {
+      gameSyncReady = false;
       sendPacket({ type: 'sync-request', gameId: gameId });
       return;
     }
     const move = game.move({ from: packet.from, to: packet.to, promotion: packet.promotion });
     if (!move) {
+      gameSyncReady = false;
       sendPacket({ type: 'sync-request', gameId: gameId });
       return;
     }
     if (GameClock.isEnabled() && !GameClock.applyRemoteState(remoteClock)) {
       game.undo();
+      gameSyncReady = false;
       sendPacket({ type: 'sync-request', gameId: gameId });
       return;
     }
 
     currentPly += 1;
+    gameSyncReady = true;
     SoundFX.playMove(move, game.in_check());
     lastMove = { from: move.from, to: move.to };
     selectedSquare = null;
@@ -2107,6 +2124,7 @@
       if (snapshot.gameId !== gameId || snapshot.myColour === myColour) return;
       const status = applyRemoteGameSnapshot(snapshot, snapshot.myColour);
       if (status === 'conflict' || status === 'invalid') {
+        gameSyncReady = false;
         sendPacket({
           type: 'resume',
           protocol: 4,
@@ -2114,8 +2132,11 @@
           senderColour: myColour,
           snapshot: createGameSnapshot()
         });
-      } else if (status === 'remote-newer' || status === 'same') {
-        addChatMessage('Remote Chess', 'The board and clocks were synchronised.', 'system');
+      } else {
+        gameSyncReady = true;
+        if (status === 'remote-newer' || status === 'same') {
+          addChatMessage('Remote Chess', 'The board and clocks were synchronised.', 'system');
+        }
       }
       return;
     }
@@ -2134,6 +2155,7 @@
     if (GameClock.isEnabled() && !GameClock.canApplyRemoteState(remoteClock)) return;
     if (GameClock.isEnabled()) GameClock.applyRemoteState(remoteClock);
     game = replacement;
+    gameSyncReady = true;
     currentPly = packet.history.length;
     const verboseHistory = game.history({ verbose: true });
     const latestMove = verboseHistory.length ? verboseHistory[verboseHistory.length - 1] : null;
@@ -2147,7 +2169,7 @@
   }
 
   function isPlayersTurn() {
-    return !!gameId && !!connection && connection.open && gameStarted && !gameOver &&
+    return !!gameId && gameSyncReady && !!connection && connection.open && gameStarted && !gameOver &&
       game.turn() === sideCode(myColour);
   }
 
@@ -2802,10 +2824,12 @@
     persistGameSession();
     if (!sendPacket(packet)) {
       gameStarted = false;
+      gameSyncReady = false;
       GameClock.stop();
       persistGameSession();
       return;
     }
+    gameSyncReady = true;
     addChatMessage('Remote Chess', 'The clocks are running. Good luck!', 'system');
     updateGameUi();
     persistGameSession();
@@ -2973,6 +2997,7 @@
     currentPly = 0;
     gameOver = false;
     gameStarted = false;
+    gameSyncReady = false;
     gameResult = null;
     readyReceived = false;
     GameClock.configure(selectedTimeControl);
