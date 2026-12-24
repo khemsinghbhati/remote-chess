@@ -93,6 +93,9 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .hero h1 { font-size: clamp(3.7rem, 7vw, 5.7rem); }
 .hero-description { max-width: 470px; margin: 24px 0 30px; color: #77796f; font-size: 1.08rem; line-height: 1.75; }
 .join-card { max-width: 570px; padding: 23px; border: 1px solid rgba(235, 229, 216, .9); border-radius: 23px; background: rgba(255, 253, 248, .88); box-shadow: var(--shadow); }
+.automatic-code-title { margin: 0 0 8px; color: var(--ink); font-weight: 700; }
+.automatic-code-copy { margin: 0; color: #77796f; font-size: .9rem; line-height: 1.6; }
+.automatic-room-card .button { margin-top: 18px; }
 .join-card label, .connect-form label { display: block; margin-bottom: 11px; font-size: .84rem; font-weight: 700; color: #55594f; }
 .input-row { display: flex; align-items: center; gap: 10px; }
 .input-icon { display: none; }
