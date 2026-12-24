@@ -1561,6 +1561,11 @@
         'browser-incompatible': 'This browser does not support the connection features needed for online play.'
       };
       const message = messages[error.type] || 'Something went wrong while connecting. Please try again.';
+      if (connection && !connection.open &&
+          ['peer-unavailable', 'network', 'socket-error', 'webrtc'].includes(error.type)) {
+        failPendingConnection(connection, message);
+        return;
+      }
       setConnectionStatus(message, 'error');
       showToast(message, 'error');
     });
