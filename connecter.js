@@ -149,6 +149,7 @@
   let pendingRematchConfig = null;
   let incomingRematchConfig = null;
   let lastRematchId = null;
+  let activeMatchToken = null;
   let suppressBoardClickUntil = 0;
   let toastTimer = null;
   let gameStarted = false;
@@ -159,7 +160,7 @@
   let annotationSvg = null;
   let annotationBoardElement = null;
   let rightPointerGesture = null;
-  let activeMouseTap = null;
+  let activeBoardPointer = null;
   let activeBoardTouch = null;
   let selectedTimeControl = { minutes: 3, increment: 2 };
   let rematchTimeControl = { minutes: 3, increment: 2 };
@@ -755,6 +756,14 @@
     }
     try {
       const snapshot = createGameSnapshot();
+      // snapshot() ticks the clock and can synchronously end the game.
+      // Re-check lifecycle after taking it so a timeout cannot re-save a
+      // completed match immediately after finishGame removed its snapshot.
+      if (!gameStarted || gameOver) {
+        localStorage.removeItem(GAME_SESSION_STORAGE_KEY);
+        savedGameSession = null;
+        return false;
+      }
       snapshot.pendingMoves = pendingMovePackets.slice(0, 30);
       localStorage.setItem(GAME_SESSION_STORAGE_KEY, JSON.stringify(snapshot));
       savedGameSession = snapshot;
@@ -778,6 +787,7 @@
     savedGameSession = null;
     pendingMovePackets = [];
     gameResult = null;
+    activeMatchToken = null;
   }
 
   function restoreGameSnapshot(snapshot, perspective) {
@@ -790,6 +800,7 @@
     game = validated.game;
     gameId = snapshot.gameId;
     lastRematchId = gameId.indexOf('rematch-') === 0 ? gameId.slice(8) : null;
+    activeMatchToken = lastRematchId;
     opponentId = perspective === 'remote' ?
       ((connection && connection.peer) || opponentId) : snapshot.opponentId;
     myColour = perspective === 'remote' ? otherColour(snapshot.myColour) : snapshot.myColour;
@@ -927,7 +938,7 @@
         return;
       }
       if (isResponse && status === 'local-newer') {
-        sendPacket({ type: 'state', snapshot: createGameSnapshot() });
+        sendPacket({ type: 'state', gameId: gameId, snapshot: createGameSnapshot() });
       }
     }
 
@@ -941,7 +952,7 @@
       });
     }
     if (!gameStarted && !gameOver && lastRematchId) {
-      sendPacket({ type: 'rematch-ready', protocol: 3, requestId: lastRematchId });
+      sendPacket({ type: 'rematch-ready', protocol: 4, gameId: gameId, requestId: lastRematchId });
     }
     gameSyncReady = true;
     stopResumeRetryLoop();
@@ -1052,14 +1063,14 @@
 
   function initializeBoard() {
     const config = {
-      draggable: true,
+      // Mouse and touch dragging are managed by our own pointer/touch state
+      // machines. Keeping Chessboard.js draggable disabled prevents its
+      // temporary body-level drag image from competing with our handlers.
+      draggable: false,
       position: game.fen(),
       orientation: myColour,
       showNotation: true,
-      pieceTheme: 'img/chesspieces/wikipedia/{piece}.png',
-      onDragStart: onDragStart,
-      onDrop: onDrop,
-      onSnapEnd: onSnapEnd
+      pieceTheme: 'img/chesspieces/wikipedia/{piece}.png'
     };
     board = Chessboard('myBoard', config);
 
@@ -1083,11 +1094,10 @@
     // Left-button clicks use the same select-then-destination behavior as
     // mobile taps. Real mouse drags are left to Chessboard.js.
     el.myBoard.addEventListener('pointerdown', handleBoardLeftPointerDown, true);
-    // Chessboard.js places a temporary drag image on <body> as soon as a
-    // piece is pressed. That image can receive pointerup outside #myBoard.
-    // Listen at window level so piece clicks are still observed.
-    window.addEventListener('pointerup', handleBoardLeftPointerUp, true);
-    window.addEventListener('pointercancel', handleBoardLeftPointerCancel, true);
+    el.myBoard.addEventListener('pointermove', handleBoardLeftPointerMove, true);
+    el.myBoard.addEventListener('pointerup', handleBoardLeftPointerUp, true);
+    el.myBoard.addEventListener('pointercancel', handleBoardLeftPointerCancel, true);
+    el.myBoard.addEventListener('lostpointercapture', handleBoardLeftPointerCancel, true);
 
     window.requestAnimationFrame(function () {
       if (board) board.resize();
@@ -1684,7 +1694,7 @@
         setConnectionStatus('Reconnected. Synchronising the saved board and clocks…', 'ready');
         startResumeRetryLoop();
         if (!gameStarted && !gameOver && lastRematchId) {
-          sendPacket({ type: 'rematch-ready', protocol: 3, requestId: lastRematchId });
+          sendPacket({ type: 'rematch-ready', protocol: 4, gameId: gameId, requestId: lastRematchId });
         }
         flushPendingMovePackets();
         startMoveRetryLoop();
@@ -1702,6 +1712,7 @@
       readyReceived = false;
       selectedSquare = null;
       pendingPremove = null;
+      cancelActiveBoardGestures();
       lastMove = null;
       drawOfferSent = false;
       incomingDrawOffer = false;
@@ -1721,6 +1732,11 @@
       el.rematchButton.disabled = false;
       el.drawPrompt.hidden = true;
       el.promotionPanel.hidden = false;
+      promotionChoice = 'q';
+      el.promotionPanel.querySelectorAll('[data-promotion]').forEach(function (button) {
+        button.setAttribute('aria-pressed', button.dataset.promotion === 'q' ? 'true' : 'false');
+      });
+      clearBoardAnnotations();
       el.rematchStatus.textContent = '';
       el.incomingChallengePrompt.hidden = true;
       if (board) {
@@ -1742,7 +1758,7 @@
         bounceElement(el.connectButton);
         sendPacket({
           type: 'challenge',
-          protocol: 3,
+          protocol: 4,
           challengeId: offer.id,
           timeControl: offer.timeControl,
           inviterColour: offer.inviterColour
@@ -1784,7 +1800,12 @@
       if (gameId && gameStarted && !gameOver) {
         persistGameSession();
         el.connectPanel.hidden = true;
+        el.gameShell.hidden = false;
         el.toConnectID.value = opponentId;
+      } else if (gameOver && gameId) {
+        // Keep the finished board and result visible after the peer disconnects.
+        el.connectPanel.hidden = true;
+        el.gameShell.hidden = false;
       } else {
         el.connectPanel.hidden = false;
         el.gameShell.hidden = true;
@@ -1874,7 +1895,7 @@
         break;
 
       case 'challenge': {
-        if (connectionRole !== 'incoming' || packet.protocol !== 3 ||
+        if (connectionRole !== 'incoming' || packet.protocol !== 4 ||
             typeof packet.challengeId !== 'string' ||
             !/^[A-Za-z0-9_-]{8,100}$/.test(packet.challengeId)) {
           setConnectionStatus('The incoming challenge is invalid or uses an older version. Refresh both pages and retry.', 'error');
@@ -1903,16 +1924,17 @@
 
       case 'challenge-accepted':
         if (connectionRole === 'outgoing' && pendingChallenge &&
-            packet.protocol === 3 && packet.challengeId === pendingChallenge.id) {
+            packet.protocol === 4 && packet.challengeId === pendingChallenge.id) {
           clearConnectionAttemptTimer();
           myColour = pendingChallenge.inviterColour;
           selectedTimeControl = pendingChallenge.timeControl;
+          activeMatchToken = pendingChallenge.id;
           pendingChallenge = null;
           GameClock.configure(selectedTimeControl);
           updateTimeControlUi();
           setConnectedUi();
           pingAndBounce(el.youStrip);
-          sendPacket({ type: 'ready', protocol: 3 });
+          sendPacket({ type: 'ready', protocol: 4, matchToken: activeMatchToken });
           if (readyReceived && myColour === 'white') startAuthoritativeGame();
         }
         break;
@@ -1933,14 +1955,18 @@
         break;
 
       case 'ready':
-        if (packet.protocol === 3 && !gameStarted && !readyReceived) {
+        if (packet.protocol === 4 && packet.matchToken === activeMatchToken &&
+            activeMatchToken && !gameOver && !gameStarted && !readyReceived) {
           readyReceived = true;
           if (myColour === 'white') startAuthoritativeGame();
         }
         break;
 
       case 'game-start':
-        if (packet.protocol === 3 && myColour === 'black' && !gameStarted) {
+        if (packet.protocol === 4 && myColour === 'black' && !gameOver && !gameStarted &&
+            typeof packet.gameId === 'string' &&
+            (!gameId || packet.gameId === gameId) &&
+            packet.matchToken === activeMatchToken) {
           const receivedControl = normalizeTimeControl(packet.timeControl);
           if (!receivedControl || typeof packet.gameId !== 'string' ||
               !/^[A-Za-z0-9_-]{8,140}$/.test(packet.gameId)) break;
@@ -1966,7 +1992,8 @@
         break;
 
       case 'timeout':
-        if (!gameOver && (packet.losingColor === 'w' || packet.losingColor === 'b')) {
+        if (gameStarted && !gameOver && packet.gameId === gameId &&
+            (packet.losingColor === 'w' || packet.losingColor === 'b')) {
           finishOnTimeout(packet.losingColor, false);
         }
         break;
@@ -2005,6 +2032,7 @@
         break;
 
       case 'chat': {
+        if (packet.gameId !== gameId) break;
         const message = safeText(packet.message, 500);
         if (message.trim()) {
           addChatMessage(opponentId || 'Friend', message, 'theirs');
@@ -2014,7 +2042,7 @@
       }
 
       case 'draw-offer':
-        if (!gameOver) {
+        if (gameStarted && !gameOver && packet.gameId === gameId && !incomingDrawOffer) {
           incomingDrawOffer = true;
           el.drawPrompt.hidden = false;
           pingAndBounce(el.drawPrompt);
@@ -2024,10 +2052,13 @@
         break;
 
       case 'draw-accept':
-        if (!gameOver) finishGame('draw', 'Draw agreed. Good game!');
+        if (gameStarted && !gameOver && packet.gameId === gameId && drawOfferSent) {
+          finishGame('draw', 'Draw agreed. Good game!');
+        }
         break;
 
       case 'draw-decline':
+        if (!gameStarted || gameOver || packet.gameId !== gameId || !drawOfferSent) break;
         drawOfferSent = false;
         el.drawButton.disabled = gameOver;
         pingAndBounce(el.drawButton);
@@ -2036,12 +2067,15 @@
         break;
 
       case 'resign':
-        if (!gameOver) finishGame(myColour, 'Your friend resigned. You win this one!');
+        if (gameStarted && !gameOver && packet.gameId === gameId) {
+          finishGame(myColour, 'Your friend resigned. You win this one!');
+        }
         break;
 
       case 'rematch-request': {
         const control = normalizeTimeControl(packet.timeControl);
-        if (gameOver && typeof packet.requestId === 'string' &&
+        if (gameOver && packet.gameId === gameId && typeof packet.requestId === 'string' &&
+            /^[A-Za-z0-9_-]{8,100}$/.test(packet.requestId) &&
             packet.requestId !== lastRematchId && control &&
             ['white', 'black'].includes(packet.requesterColour)) {
           incomingRematchId = packet.requestId;
@@ -2062,7 +2096,8 @@
       }
 
       case 'rematch-accept':
-        if (gameOver && packet.requestId === pendingRematchId && pendingRematchConfig) {
+        if (gameOver && packet.gameId === gameId &&
+            packet.requestId === pendingRematchId && pendingRematchConfig) {
           const config = pendingRematchConfig;
           pendingRematchConfig = null;
           startRematch(packet.requestId, config.requesterColour, config.timeControl);
@@ -2071,7 +2106,7 @@
         break;
 
       case 'rematch-decline':
-        if (packet.requestId === pendingRematchId) {
+        if (gameOver && packet.gameId === gameId && packet.requestId === pendingRematchId) {
           pendingRematchId = null;
           pendingRematchConfig = null;
           el.rematchButton.disabled = false;
@@ -2084,7 +2119,7 @@
         break;
 
       case 'rematch-ready':
-        if (!gameOver && packet.protocol === 3 &&
+        if (!gameOver && packet.protocol === 4 && packet.gameId === gameId &&
             packet.requestId === lastRematchId && !readyReceived) {
           readyReceived = true;
           if (myColour === 'white' && !gameStarted) startAuthoritativeGame();
@@ -2092,6 +2127,7 @@
         break;
 
       case 'sync-request':
+        if (!gameId || packet.gameId !== gameId || !gameStarted || gameOver) break;
         sendPacket({
           type: 'state',
           gameId: gameId,
@@ -2114,7 +2150,7 @@
 
   function receiveMove(packet) {
     if (!packet) return;
-    if (packet.gameId && packet.gameId !== gameId) {
+    if (packet.gameId !== gameId || !gameId) {
       sendPacket({ type: 'sync-request', gameId: gameId });
       return;
     }
@@ -2126,7 +2162,8 @@
       return;
     }
 
-    if (!Number.isInteger(packet.ply) || packet.ply < 1) {
+    if (!Number.isInteger(packet.ply) || packet.ply < 1 ||
+        packet.moveId !== gameId + ':' + packet.ply) {
       gameSyncReady = false;
       sendPacket({ type: 'sync-request', gameId: gameId });
       return;
@@ -2218,7 +2255,7 @@
   }
 
   function receiveState(packet) {
-    if (!packet || typeof packet !== 'object') return;
+    if (!packet || typeof packet !== 'object' || packet.gameId !== gameId) return;
     if (packet.snapshot) {
       const snapshot = packet.snapshot;
       if (snapshot.gameId !== gameId || snapshot.myColour === myColour) return;
@@ -2281,31 +2318,6 @@
 
   function canQueuePremove() {
     return isBoardInteractive() && game.turn() !== sideCode(myColour);
-  }
-
-  function onDragStart(source, piece) {
-    if (!isBoardInteractive()) return false;
-    clearHoverHighlights();
-    const pieceColour = piece.charAt(0);
-    if (pieceColour !== sideCode(myColour)) return false;
-    selectedSquare = source;
-    return true;
-  }
-
-  function onDrop(source, target) {
-    suppressBoardClickUntil = Date.now() + 250;
-    const result = submitBoardMove(source, target, true);
-    if (!result) {
-      selectedSquare = null;
-      updateHighlights();
-      return 'snapback';
-    }
-    return undefined;
-  }
-
-  function onSnapEnd() {
-    if (board) board.position(game.fen());
-    updateHighlights();
   }
 
   function getSquareFromTarget(target) {
@@ -2442,6 +2454,15 @@
     const key = from + '>' + to;
     if (boardArrows.has(key)) boardArrows.delete(key);
     else boardArrows.set(key, { from: from, to: to });
+    renderBoardAnnotations();
+  }
+
+  function clearBoardAnnotations() {
+    markedSquares.clear();
+    boardArrows.clear();
+    el.myBoard.querySelectorAll('.square-user-marked').forEach(function (square) {
+      square.classList.remove('square-user-marked');
+    });
     renderBoardAnnotations();
   }
 
@@ -2625,60 +2646,137 @@
       });
   }
 
+  function startMousePieceDrag(gesture, event) {
+    if (!gesture || gesture.dragging || !gesture.sourceImage) return false;
+    const rect = gesture.sourceImage.getBoundingClientRect();
+    const ghost = gesture.sourceImage.cloneNode(true);
+    ghost.removeAttribute('id');
+    ghost.classList.add('touch-drag-ghost');
+    Object.assign(ghost.style, {
+      position: 'fixed',
+      left: event.clientX + 'px',
+      top: event.clientY + 'px',
+      width: rect.width + 'px',
+      height: rect.height + 'px',
+      maxWidth: 'none',
+      maxHeight: 'none',
+      margin: '0',
+      zIndex: '10000',
+      opacity: '0.96',
+      transform: 'translate(-50%, -50%) scale(1.06)',
+      pointerEvents: 'none',
+      objectFit: 'contain'
+    });
+    document.body.appendChild(ghost);
+    gesture.dragging = true;
+    gesture.ghost = ghost;
+    gesture.sourceOpacity = gesture.sourceImage.style.opacity;
+    gesture.sourceImage.style.opacity = '0.22';
+    return true;
+  }
+
   function handleBoardLeftPointerDown(event) {
     if (event.pointerType !== 'mouse' || event.button !== 0) return;
     const square = getSquareFromTarget(event.target);
-    if (!square) {
-      activeMouseTap = null;
+    if (!square || !isBoardInteractive()) {
+      activeBoardPointer = null;
       return;
     }
-
-    activeMouseTap = {
+    const piece = game.get(square);
+    const squareElement = el.myBoard.querySelector('.square-' + square);
+    const sourceImage = squareElement ? squareElement.querySelector('img') : null;
+    activeBoardPointer = {
       pointerId: event.pointerId,
       square: square,
       startX: event.clientX,
       startY: event.clientY,
-      selectedBeforeClick: selectedSquare
+      sourceImage: piece && piece.color === sideCode(myColour) ? sourceImage : null,
+      dragging: false,
+      ghost: null,
+      sourceOpacity: '',
+      destination: null
     };
+    try { el.myBoard.setPointerCapture(event.pointerId); } catch (error) {}
+  }
+
+  function handleBoardLeftPointerMove(event) {
+    const gesture = activeBoardPointer;
+    if (!gesture || event.pointerType !== 'mouse' || event.pointerId !== gesture.pointerId) return;
+    const distance = Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY);
+    if (!gesture.dragging && distance > 7 && gesture.sourceImage) {
+      startMousePieceDrag(gesture, event);
+    }
+    if (!gesture.dragging) return;
+    if (event.cancelable) event.preventDefault();
+    if (gesture.ghost) {
+      gesture.ghost.style.left = event.clientX + 'px';
+      gesture.ghost.style.top = event.clientY + 'px';
+    }
+    clearHoverHighlights();
+    const origin = el.myBoard.querySelector('.square-' + gesture.square);
+    if (origin) origin.classList.add('square-hover-origin');
+    const destination = getSquareFromPoint(event.clientX, event.clientY);
+    gesture.destination = destination;
+    if (destination && destination !== gesture.square) {
+      const target = el.myBoard.querySelector('.square-' + destination);
+      const targetPiece = game.get(destination);
+      if (target) target.classList.add(
+        targetPiece && targetPiece.color !== sideCode(myColour) ?
+          'square-hover-capture' : 'square-hover-target'
+      );
+    }
+  }
+
+  function cleanupMousePieceDrag(gesture) {
+    if (!gesture) return;
+    if (gesture.ghost && gesture.ghost.parentNode) gesture.ghost.parentNode.removeChild(gesture.ghost);
+    if (gesture.sourceImage) gesture.sourceImage.style.opacity = gesture.sourceOpacity || '';
+    clearHoverHighlights();
   }
 
   function handleBoardLeftPointerUp(event) {
-    if (!activeMouseTap || event.pointerType !== 'mouse' ||
-        event.pointerId !== activeMouseTap.pointerId) return;
-
-    const gesture = activeMouseTap;
-    activeMouseTap = null;
-    // Do not use elementFromPoint here: Chessboard.js's temporary drag
-    // image can cover the square and is attached outside the board.
-    const destination = getSquareFromPoint(event.clientX, event.clientY);
-    const distance = Math.hypot(
-      event.clientX - gesture.startX,
-      event.clientY - gesture.startY
-    );
-
-    // A click must begin and end on the same square with almost no pointer
-    // movement. Larger movements are genuine piece drags handled by the board.
-    if (distance > 7 || destination !== gesture.square) return;
-
-    // Chessboard.js also listens for mouse down/up. Defer our click action
-    // until its mouse-up/drop callback has completed, then ignore the
-    // synthetic click event so each physical click is processed exactly once.
+    const gesture = activeBoardPointer;
+    if (!gesture || event.pointerType !== 'mouse' || event.pointerId !== gesture.pointerId) return;
+    activeBoardPointer = null;
     suppressBoardClickUntil = Date.now() + 600;
-    window.setTimeout(function () {
-      // Chessboard.js may have called onDragStart/onDrop for this same click.
-      // Restore the selection state from before the pointer press so a click
-      // on the selected piece deselects it, and a click on another own piece
-      // changes selection instead of losing the original source square.
-      selectedSquare = gesture.selectedBeforeClick;
-      clearHoverHighlights();
+    const distance = Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY);
+    const destination = getSquareFromPoint(event.clientX, event.clientY);
+    try { el.myBoard.releasePointerCapture(event.pointerId); } catch (error) {}
+
+    if (gesture.dragging) {
+      cleanupMousePieceDrag(gesture);
+      if (destination && destination !== gesture.square) {
+        const targetPiece = game.get(destination);
+        if (targetPiece && targetPiece.color === sideCode(myColour)) {
+          selectSquare(destination);
+        } else {
+          selectedSquare = null;
+          submitBoardMove(gesture.square, destination, true);
+        }
+      } else if (destination === gesture.square && distance <= 7) {
+        processSquareTap(gesture.square);
+      }
+      // Always render the authoritative Chess.js position. This also cleans
+      // up invalid moves (including moves that fail to answer check) and
+      // queued premoves, without relying on Chessboard.js drag callbacks.
+      if (board) board.position(game.fen());
+      updateHighlights();
+      return;
+    }
+
+    cleanupMousePieceDrag(gesture);
+    if (distance <= 7 && destination === gesture.square) {
       processSquareTap(gesture.square);
-    }, 0);
+    }
   }
 
   function handleBoardLeftPointerCancel(event) {
-    if (activeMouseTap && event.pointerId === activeMouseTap.pointerId) {
-      activeMouseTap = null;
-    }
+    if (!activeBoardPointer || event.pointerId !== activeBoardPointer.pointerId) return;
+    const gesture = activeBoardPointer;
+    activeBoardPointer = null;
+    cleanupMousePieceDrag(gesture);
+    if (board) board.position(game.fen());
+    updateHighlights();
   }
 
   function handleBoardClick(event) {
@@ -2762,6 +2860,22 @@
       gesture.sourceImage.style.opacity = gesture.sourceOpacity || '';
     }
     clearHoverHighlights();
+  }
+
+  function cancelActiveBoardGestures() {
+    const mouseGesture = activeBoardPointer;
+    const touchGesture = activeBoardTouch;
+    activeBoardPointer = null;
+    activeBoardTouch = null;
+    if (mouseGesture) {
+      try { el.myBoard.releasePointerCapture(mouseGesture.pointerId); } catch (error) {}
+    }
+    cleanupMousePieceDrag(mouseGesture);
+    cleanupTouchPieceDrag(touchGesture);
+    // Ignore the synthetic click that some browsers dispatch after a
+    // pointer is cancelled by a game-end or match-reset transition.
+    suppressBoardClickUntil = Date.now() + 700;
+    if (board) board.position(game.fen());
   }
 
   function handleBoardTouchStart(event) {
@@ -3073,6 +3187,7 @@
     SoundFX.playGameOver();
     selectedSquare = null;
     pendingPremove = null;
+    cancelActiveBoardGestures();
     clearHoverHighlights();
     stopSessionPersistence();
     stopResumeRetryLoop();
@@ -3107,7 +3222,7 @@
 
   function finishOnTimeout(losingColor, notifyPeer) {
     if (gameOver || (losingColor !== 'w' && losingColor !== 'b')) return;
-    if (notifyPeer) sendPacket({ type: 'timeout', losingColor: losingColor });
+    if (notifyPeer) sendPacket({ type: 'timeout', gameId: gameId, losingColor: losingColor });
 
     if (game.insufficient_material()) {
       finishGame('draw', 'Time ran out, but neither side had enough material to checkmate. It is a draw.');
@@ -3133,8 +3248,9 @@
     GameClock.start();
     const packet = {
       type: 'game-start',
-      protocol: 3,
+      protocol: 4,
       gameId: gameId,
+      matchToken: activeMatchToken,
       timeControl: selectedTimeControl,
       clockState: GameClock.snapshot(),
       clockCapturedAt: Date.now()
@@ -3157,7 +3273,7 @@
 
   function offerDraw() {
     if (!gameStarted || gameOver || drawOfferSent) return;
-    if (sendPacket({ type: 'draw-offer' })) {
+    if (sendPacket({ type: 'draw-offer', gameId: gameId })) {
       drawOfferSent = true;
       el.drawButton.disabled = true;
       addChatMessage('Remote Chess', 'You offered a draw.', 'system');
@@ -3168,7 +3284,7 @@
   function acceptDraw() {
     if (!incomingDrawOffer || gameOver) return;
     incomingDrawOffer = false;
-    sendPacket({ type: 'draw-accept' });
+    sendPacket({ type: 'draw-accept', gameId: gameId });
     finishGame('draw', 'Draw agreed. Good game!');
   }
 
@@ -3176,14 +3292,14 @@
     if (!incomingDrawOffer) return;
     incomingDrawOffer = false;
     el.drawPrompt.hidden = true;
-    sendPacket({ type: 'draw-decline' });
+    sendPacket({ type: 'draw-decline', gameId: gameId });
     addChatMessage('Remote Chess', 'You declined the draw offer.', 'system');
   }
 
   function resign() {
     if (gameOver || !connection || !connection.open) return;
     if (!window.confirm('Resign this game? Your friend will win.')) return;
-    sendPacket({ type: 'resign' });
+    sendPacket({ type: 'resign', gameId: gameId });
     finishGame(otherColour(myColour), 'You resigned. Your friend wins this one.');
   }
 
@@ -3198,17 +3314,18 @@
     myColour = otherColour(challenge.inviterColour);
     selectedTimeControl = challenge.timeControl;
     incomingChallenge = null;
+    activeMatchToken = challenge.id;
     el.incomingChallengePrompt.hidden = true;
     GameClock.configure(selectedTimeControl);
     updateTimeControlUi();
     setConnectedUi();
     if (!sendPacket({
       type: 'challenge-accepted',
-      protocol: 3,
+      protocol: 4,
       challengeId: challenge.id
     })) return;
     bounceElement(el.youStrip);
-    sendPacket({ type: 'ready', protocol: 3 });
+    sendPacket({ type: 'ready', protocol: 4, matchToken: activeMatchToken });
   }
 
   function declineIncomingChallenge() {
@@ -3251,6 +3368,7 @@
     const requestId = makeRequestId('rematch');
     const config = {
       requestId: requestId,
+      gameId: gameId,
       timeControl: { minutes: rematchTimeControl.minutes, increment: rematchTimeControl.increment },
       requesterColour: resolveColourPreference(el.rematchColourPreference.value)
     };
@@ -3258,6 +3376,7 @@
     pendingRematchConfig = config;
     if (sendPacket({
       type: 'rematch-request',
+      gameId: config.gameId,
       requestId: config.requestId,
       timeControl: config.timeControl,
       requesterColour: config.requesterColour
@@ -3278,7 +3397,7 @@
     if (!incomingRematchId || !incomingRematchConfig || !gameOver) return;
     const requestId = incomingRematchId;
     const config = incomingRematchConfig;
-    if (!sendPacket({ type: 'rematch-accept', requestId: requestId })) return;
+    if (!sendPacket({ type: 'rematch-accept', gameId: gameId, requestId: requestId })) return;
     incomingRematchId = null;
     incomingRematchConfig = null;
     el.rematchPrompt.hidden = true;
@@ -3294,7 +3413,7 @@
     el.rematchPrompt.hidden = true;
     el.gameOverCard.hidden = false;
     bounceElement(el.gameOverCard);
-    sendPacket({ type: 'rematch-decline', requestId: requestId });
+    sendPacket({ type: 'rematch-decline', gameId: gameId, requestId: requestId });
     addChatMessage('Remote Chess', 'You declined the rematch.', 'system');
   }
 
@@ -3303,6 +3422,7 @@
         !['white', 'black'].includes(assignedColour) || !normalizeTimeControl(timeControl)) return;
     lastRematchId = requestId;
     gameId = 'rematch-' + requestId;
+    activeMatchToken = requestId;
     pendingPremove = null;
     pendingMovePackets = [];
     stopMoveRetryLoop();
@@ -3313,6 +3433,7 @@
     incomingRematchConfig = null;
     myColour = assignedColour;
     selectedTimeControl = normalizeTimeControl(timeControl);
+    cancelActiveBoardGestures();
     game = new Chess();
     currentPly = 0;
     gameOver = false;
@@ -3339,6 +3460,7 @@
     el.promotionPanel.querySelectorAll('[data-promotion]').forEach(function (button) {
       button.setAttribute('aria-pressed', button.dataset.promotion === 'q' ? 'true' : 'false');
     });
+    clearBoardAnnotations();
     el.rematchStatus.textContent = '';
     el.opponentColour.textContent = otherColour(myColour).charAt(0).toUpperCase() + otherColour(myColour).slice(1);
     el.yourColour.textContent = myColour.charAt(0).toUpperCase() + myColour.slice(1);
@@ -3351,13 +3473,13 @@
     updateHighlights();
     updateGameUi();
     persistGameSession();
-    sendPacket({ type: 'rematch-ready', protocol: 3, requestId: requestId });
+    sendPacket({ type: 'rematch-ready', protocol: 4, gameId: gameId, requestId: requestId });
   }
 
   function sendChatMessage(message) {
     const trimmed = safeText(message.trim(), 500);
     if (!trimmed || !connection || !connection.open) return;
-    if (sendPacket({ type: 'chat', message: trimmed })) {
+    if (sendPacket({ type: 'chat', gameId: gameId, message: trimmed })) {
       addChatMessage('You', trimmed, 'mine');
     }
   }
