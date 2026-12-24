@@ -125,6 +125,7 @@
   let board = null;
   let gameOver = false;
   let selectedSquare = null;
+  let pendingPremove = null;
   let lastMove = null;
   let promotionChoice = 'q';
   let drawOfferSent = false;
@@ -622,7 +623,7 @@
         !Array.isArray(snapshot.history) || snapshot.history.length > 600 ||
         snapshot.currentPly !== snapshot.history.length ||
         typeof snapshot.gameStarted !== 'boolean' ||
-        typeof snapshot.gameOver !== 'boolean') return null;
+        snapshot.gameStarted !== true || snapshot.gameOver !== false) return null;
 
     const control = normalizeTimeControl(snapshot.timeControl);
     if (!control) return null;
@@ -671,9 +672,10 @@
   }
 
   function startSessionPersistence() {
-    if (sessionPersistenceTimer !== null) return;
+    if (!gameStarted || gameOver || !gameId || !opponentId || sessionPersistenceTimer !== null) return;
     sessionPersistenceTimer = window.setInterval(function () {
-      if (gameId) persistGameSession();
+      if (gameStarted && !gameOver && gameId) persistGameSession();
+      else stopSessionPersistence();
     }, 1000);
   }
 
@@ -692,7 +694,7 @@
   }
 
   function sendResumeSnapshot() {
-    if (!connection || !connection.open || !gameId || gameSyncReady) return false;
+    if (!connection || !connection.open || !gameId || !gameStarted || gameOver || gameSyncReady) return false;
     sendPacket({
       type: 'resume',
       protocol: 4,
@@ -705,7 +707,7 @@
 
   function startResumeRetryLoop() {
     stopResumeRetryLoop();
-    if (!gameId || gameSyncReady) return;
+    if (!gameId || !gameStarted || gameOver || gameSyncReady) return;
     sendResumeSnapshot();
     resumeRetryTimer = window.setInterval(function () {
       if (gameSyncReady || !connection || !connection.open) {
@@ -743,7 +745,14 @@
   }
 
   function persistGameSession() {
-    if (!gameId || !opponentId) return false;
+    // Recovery is deliberately scoped to an actual, unfinished game.
+    if (!gameId || !opponentId || !gameStarted || gameOver) {
+      try {
+        if (GAME_SESSION_STORAGE_KEY) localStorage.removeItem(GAME_SESSION_STORAGE_KEY);
+      } catch (error) {}
+      savedGameSession = null;
+      return false;
+    }
     try {
       const snapshot = createGameSnapshot();
       snapshot.pendingMoves = pendingMovePackets.slice(0, 30);
@@ -959,7 +968,6 @@
     }
 
     setConnectedUi();
-    el.connectPanel.hidden = false;
     el.toConnectID.value = opponentId;
     el.connectButton.disabled = false;
     if (restored.wasGameOver) {
@@ -980,7 +988,7 @@
   }
 
   function scheduleAutomaticResume(delay) {
-    if (!gameId || !opponentId || playerId > opponentId) return;
+    if (!gameId || !gameStarted || gameOver || !opponentId || playerId > opponentId) return;
     if (automaticReconnectTimer !== null) window.clearTimeout(automaticReconnectTimer);
     automaticReconnectTimer = window.setTimeout(function () {
       automaticReconnectTimer = null;
@@ -1553,11 +1561,14 @@
     }
     setConnectionStatus(message, 'error');
     showToast('Connection failed. You can try again.', 'error');
-    if (gameId) {
+    if (gameId && gameStarted && !gameOver) {
       persistGameSession();
-      el.connectPanel.hidden = false;
+      el.connectPanel.hidden = true;
       el.toConnectID.value = opponentId;
       scheduleAutomaticResume(5000);
+    } else if (!gameOver) {
+      el.connectPanel.hidden = false;
+      el.gameShell.hidden = true;
     }
     updateControlAvailability();
   }
@@ -1748,10 +1759,13 @@
       incomingChallenge = null;
       el.incomingChallengePrompt.hidden = true;
       el.connectButton.disabled = false;
-      if (gameId) {
+      if (gameId && gameStarted && !gameOver) {
         persistGameSession();
-        el.connectPanel.hidden = false;
+        el.connectPanel.hidden = true;
         el.toConnectID.value = opponentId;
+      } else if (!gameOver) {
+        el.connectPanel.hidden = false;
+        el.gameShell.hidden = true;
       }
       if (!didOpen) {
         setConnectionStatus('The connection closed before the game could start. Check the player code and network, then try again.', 'error');
@@ -1763,7 +1777,11 @@
           'Connection lost — your position is saved. Reconnecting…' :
           'Connection lost — the board is paused.';
       }
-      if (gameId) scheduleAutomaticResume(1200);
+      if (gameId && gameStarted && !gameOver) scheduleAutomaticResume(1200);
+      else {
+        stopResumeRetryLoop();
+        if (gameOver) { stopMoveRetryLoop(); pendingMovePackets = []; }
+      }
       updateControlAvailability();
       addChatMessage('Remote Chess', 'The other player has disconnected.', 'system');
     });
@@ -1931,6 +1949,16 @@
         }
         break;
 
+      case 'game-end': {
+        const terminal = getTerminalResult();
+        if (!gameOver && gameStarted && packet.gameId === gameId && terminal &&
+            ['white', 'black', 'draw'].includes(packet.winner) &&
+            packet.winner === terminal.winner) {
+          finishGame(packet.winner, safeText(packet.message, 300) || terminal.message, false);
+        }
+        break;
+      }
+
       case 'move':
         receiveMove(packet);
         break;
@@ -2091,8 +2119,8 @@
         knownMove.to === packet.to &&
         (!knownMove.promotion || knownMove.promotion === packet.promotion);
       if (matchesKnownMove && packet.moveId) {
-        // A previous storage write may have failed. Retry it before acknowledging.
-        if (!persistGameSession()) return;
+        // Finished games are not persisted, but their final move must still be acknowledged.
+        if (!gameOver && !persistGameSession()) return;
         sendPacket({
           type: 'move-ack',
           gameId: gameId,
@@ -2150,8 +2178,9 @@
     updateGameUi();
     addChatMessage('Remote Chess', (opponentId || 'Your friend') + ' played ' + move.san + '.', 'system');
 
-    // Only acknowledge after the new position and clocks are safely stored.
-    const stored = persistGameSession();
+    // Active positions are acknowledged only after persistence; the terminal
+    // position is intentionally ephemeral, so acknowledge it from memory.
+    const stored = gameOver || persistGameSession();
     if (stored && packet.moveId) {
       sendPacket({
         type: 'move-ack',
@@ -2160,7 +2189,10 @@
         ply: packet.ply
       });
     }
-    if (gameStarted && !gameOver) startSessionPersistence();
+    if (gameStarted && !gameOver) {
+      startSessionPersistence();
+      tryExecutePendingPremove();
+    }
   }
 
   function receiveState(packet) {
@@ -2184,6 +2216,7 @@
         if (status === 'remote-newer' || status === 'same') {
           addChatMessage('Remote Chess', 'The board and clocks were synchronised.', 'system');
         }
+        tryExecutePendingPremove();
       }
       return;
     }
@@ -2213,15 +2246,23 @@
     updateGameUi();
     persistGameSession();
     addChatMessage('Remote Chess', 'The board was resynchronised.', 'system');
+    tryExecutePendingPremove();
+  }
+
+  function isBoardInteractive() {
+    return !!gameId && gameSyncReady && !!connection && connection.open && gameStarted && !gameOver;
   }
 
   function isPlayersTurn() {
-    return !!gameId && gameSyncReady && !!connection && connection.open && gameStarted && !gameOver &&
-      game.turn() === sideCode(myColour);
+    return isBoardInteractive() && game.turn() === sideCode(myColour);
+  }
+
+  function canQueuePremove() {
+    return isBoardInteractive() && game.turn() !== sideCode(myColour);
   }
 
   function onDragStart(source, piece) {
-    if (!isPlayersTurn()) return false;
+    if (!isBoardInteractive()) return false;
     clearHoverHighlights();
     const pieceColour = piece.charAt(0);
     if (pieceColour !== sideCode(myColour)) return false;
@@ -2231,8 +2272,8 @@
 
   function onDrop(source, target) {
     suppressBoardClickUntil = Date.now() + 250;
-    const move = playMove(source, target, true);
-    if (!move) {
+    const result = submitBoardMove(source, target, true);
+    if (!result) {
       selectedSquare = null;
       updateHighlights();
       return 'snapback';
@@ -2448,37 +2489,77 @@
   }
 
   function processSquareTap(square) {
-    if (!square || !isPlayersTurn()) return;
+    if (!square || !isBoardInteractive()) return;
     clearHoverHighlights();
     const piece = game.get(square);
 
-    // First tap selects one of your pieces.
+    // Allow selecting a friendly piece on either turn. On the opponent's turn,
+    // the destination is queued as a premove rather than sent immediately.
     if (!selectedSquare) {
+      if (!isPlayersTurn() && pendingPremove && pendingPremove.from === square) {
+        pendingPremove = null;
+        updateHighlights();
+        el.boardHint.textContent = 'Premove cancelled.';
+        return;
+      }
       if (piece && piece.color === sideCode(myColour)) selectSquare(square);
       return;
     }
 
-    // Tapping the selected piece again clears the selection.
     if (square === selectedSquare) {
       clearSelection();
       return;
     }
 
-    // Tapping another friendly piece changes the selection.
     if (piece && piece.color === sideCode(myColour)) {
       selectSquare(square);
       return;
     }
 
-    // Tapping a destination square completes the move.
-    const move = playMove(selectedSquare, square, false);
-    if (move) {
+    const result = submitBoardMove(selectedSquare, square, false);
+    if (result) {
       clearSelection();
       if (board) board.position(game.fen());
       updateHighlights();
     } else if (!piece) {
       clearSelection();
     }
+  }
+
+  function queuePremove(from, to) {
+    if (!canQueuePremove() || !/^[a-h][1-8]$/.test(from) ||
+        !/^[a-h][1-8]$/.test(to) || from === to) return false;
+    const piece = game.get(from);
+    if (!piece || piece.color !== sideCode(myColour)) return false;
+    pendingPremove = { from: from, to: to, promotion: promotionChoice };
+    selectedSquare = null;
+    updateHighlights();
+    el.boardHint.textContent = 'Premove queued: ' + from + ' → ' + to +
+      '. It will play automatically if legal. Tap the source square to cancel.';
+    return true;
+  }
+
+  function submitBoardMove(from, to, fromDrag) {
+    if (isPlayersTurn()) return playMove(from, to, fromDrag);
+    if (canQueuePremove() && queuePremove(from, to)) return { premove: true };
+    return null;
+  }
+
+  function tryExecutePendingPremove() {
+    if (!pendingPremove || !isPlayersTurn()) return false;
+    const premove = pendingPremove;
+    pendingPremove = null;
+    const previousPromotion = promotionChoice;
+    promotionChoice = premove.promotion || 'q';
+    const move = playMove(premove.from, premove.to, false);
+    promotionChoice = previousPromotion;
+    if (!move) {
+      updateHighlights();
+      el.boardHint.textContent = 'Premove could not be played. It was not legal in the new position.';
+      showToast('Your premove was not legal after your friend’s move.');
+      return false;
+    }
+    return true;
   }
 
   function handleBoardPointerOver(event) {
@@ -2683,7 +2764,7 @@
       square: square,
       startX: touch.clientX,
       startY: touch.clientY,
-      sourceImage: piece && piece.color === sideCode(myColour) && isPlayersTurn() ?
+      sourceImage: piece && piece.color === sideCode(myColour) && isBoardInteractive() ?
         sourceImage : null,
       dragging: false,
       ghost: null,
@@ -2735,7 +2816,7 @@
       cleanupTouchPieceDrag(gesture);
 
       if (destination && destination !== gesture.square) {
-        const move = playMove(gesture.square, destination, true);
+        const move = submitBoardMove(gesture.square, destination, true);
         if (move) {
           if (board) board.position(game.fen());
           updateHighlights();
@@ -2792,6 +2873,7 @@
     }
 
     currentPly += 1;
+    pendingPremove = null;
     lastMove = { from: move.from, to: move.to };
     selectedSquare = null;
     clearHoverHighlights();
@@ -2814,7 +2896,7 @@
   function updateHighlights() {
     const squares = el.myBoard.querySelectorAll('.square-55d63');
     squares.forEach(function (square) {
-      square.classList.remove('selected-square', 'last-move', 'in-check');
+      square.classList.remove('selected-square', 'last-move', 'in-check', 'premove-source', 'premove-target');
     });
 
     if (lastMove) {
@@ -2828,7 +2910,14 @@
       if (selected) selected.classList.add('selected-square');
     }
 
-    if (!gameOver && game.in_check()) {
+    if (pendingPremove) {
+      const source = el.myBoard.querySelector('.square-' + pendingPremove.from);
+      const target = el.myBoard.querySelector('.square-' + pendingPremove.to);
+      if (source) source.classList.add('premove-source');
+      if (target) target.classList.add('premove-target');
+    }
+
+    if (game.in_check()) {
       const rows = game.board();
       for (let row = 0; row < rows.length; row += 1) {
         for (let col = 0; col < rows[row].length; col += 1) {
@@ -2904,19 +2993,34 @@
     updateControlAvailability();
     GameClock.render();
 
-    if (game.game_over()) {
-      if (game.in_checkmate()) {
+    const terminal = getTerminalResult();
+    if (terminal) finishGame(terminal.winner, terminal.message, true);
+  }
+
+  function getTerminalResult() {
+    const legalMoves = game.moves();
+    if (legalMoves.length === 0) {
+      if (game.in_check()) {
         const winner = game.turn() === 'w' ? 'black' : 'white';
-        finishGame(winner, winner === myColour ? 'Checkmate! Lovely play — you win!' : 'Checkmate. Your friend takes this one!');
-      } else {
-        let reason = 'A draw. Nicely played by both of you.';
-        if (game.in_stalemate()) reason = 'Stalemate. Neither side can make a legal move.';
-        else if (game.insufficient_material()) reason = 'Not enough pieces left to force checkmate.';
-        else if (game.in_threefold_repetition()) reason = 'The same position appeared three times.';
-        else if (game.in_draw()) reason = 'The game is drawn. Good game!';
-        finishGame('draw', reason);
+        return {
+          winner: winner,
+          message: winner === myColour ?
+            'Checkmate! Lovely play — you win!' :
+            'Checkmate. Your friend takes this one!'
+        };
       }
+      return { winner: 'draw', message: 'Stalemate. Neither side can make a legal move.' };
     }
+    if (game.insufficient_material()) {
+      return { winner: 'draw', message: 'Not enough pieces left to force checkmate.' };
+    }
+    if (game.in_threefold_repetition()) {
+      return { winner: 'draw', message: 'The same position appeared three times.' };
+    }
+    if (game.in_draw()) {
+      return { winner: 'draw', message: 'The game is drawn. Good game!' };
+    }
+    return null;
   }
 
   function updateControlAvailability() {
@@ -2929,8 +3033,16 @@
     if (sendButton) sendButton.disabled = chatUnavailable;
   }
 
-  function finishGame(winner, message) {
+  function finishGame(winner, message, notifyPeer) {
     if (gameOver) return;
+    if (notifyPeer && connection && connection.open && gameId) {
+      sendPacket({
+        type: 'game-end',
+        gameId: gameId,
+        winner: winner,
+        message: safeText(message, 300)
+      });
+    }
     gameOver = true;
     gameStarted = false;
     gameResult = { winner: winner, message: safeText(message, 300) };
@@ -2938,7 +3050,22 @@
     GameClock.render();
     SoundFX.playGameOver();
     selectedSquare = null;
+    pendingPremove = null;
     clearHoverHighlights();
+    stopSessionPersistence();
+    stopResumeRetryLoop();
+    if (automaticReconnectTimer !== null) {
+      window.clearTimeout(automaticReconnectTimer);
+      automaticReconnectTimer = null;
+    }
+    try {
+      if (GAME_SESSION_STORAGE_KEY) localStorage.removeItem(GAME_SESSION_STORAGE_KEY);
+    } catch (error) {}
+    savedGameSession = null;
+    if (!connection || !connection.open) {
+      stopMoveRetryLoop();
+      pendingMovePackets = [];
+    }
     el.drawPrompt.hidden = true;
     el.rematchPrompt.hidden = true;
     el.gameLayout.classList.add('game-over');
@@ -2954,8 +3081,6 @@
     updateControlAvailability();
     updateHighlights();
     addChatMessage('Remote Chess', message, 'system');
-    persistGameSession();
-    stopSessionPersistence();
   }
 
   function finishOnTimeout(losingColor, notifyPeer) {
@@ -3156,6 +3281,7 @@
         !['white', 'black'].includes(assignedColour) || !normalizeTimeControl(timeControl)) return;
     lastRematchId = requestId;
     gameId = 'rematch-' + requestId;
+    pendingPremove = null;
     pendingMovePackets = [];
     stopMoveRetryLoop();
     stopSessionPersistence();
@@ -3526,7 +3652,7 @@
 
       el.playerID.textContent = id;
       el.copyIDButton.disabled = false;
-      if (gameId && savedGameSession && savedGameSession.opponentId) {
+      if (gameId && gameStarted && !gameOver && savedGameSession && savedGameSession.opponentId) {
         el.toConnectID.value = savedGameSession.opponentId;
         if (playerId < savedGameSession.opponentId) {
           setConnectionStatus('Your saved game is ready. Reconnecting with ' + savedGameSession.opponentId + '…', 'ready');
@@ -3623,11 +3749,11 @@
   initializePeer();
 
   window.addEventListener('pagehide', function () {
-    if (gameId) persistGameSession();
+    persistGameSession();
   });
 
   window.addEventListener('beforeunload', function () {
-    if (gameId) persistGameSession();
+    persistGameSession();
     nativeSignalDisabled = true;
     if (nativeSignalReconnectTimer !== null) window.clearTimeout(nativeSignalReconnectTimer);
     if (nativeSignalHeartbeatTimer !== null) window.clearInterval(nativeSignalHeartbeatTimer);
