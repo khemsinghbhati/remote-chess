@@ -952,7 +952,7 @@
       });
     }
     if (!gameStarted && !gameOver && lastRematchId) {
-      sendPacket({ type: 'rematch-ready', protocol: 3, gameId: gameId, requestId: lastRematchId });
+      sendPacket({ type: 'rematch-ready', protocol: 4, gameId: gameId, requestId: lastRematchId });
     }
     gameSyncReady = true;
     stopResumeRetryLoop();
@@ -1694,7 +1694,7 @@
         setConnectionStatus('Reconnected. Synchronising the saved board and clocks…', 'ready');
         startResumeRetryLoop();
         if (!gameStarted && !gameOver && lastRematchId) {
-          sendPacket({ type: 'rematch-ready', protocol: 3, gameId: gameId, requestId: lastRematchId });
+          sendPacket({ type: 'rematch-ready', protocol: 4, gameId: gameId, requestId: lastRematchId });
         }
         flushPendingMovePackets();
         startMoveRetryLoop();
@@ -1758,7 +1758,7 @@
         bounceElement(el.connectButton);
         sendPacket({
           type: 'challenge',
-          protocol: 3,
+          protocol: 4,
           challengeId: offer.id,
           timeControl: offer.timeControl,
           inviterColour: offer.inviterColour
@@ -1895,7 +1895,7 @@
         break;
 
       case 'challenge': {
-        if (connectionRole !== 'incoming' || packet.protocol !== 3 ||
+        if (connectionRole !== 'incoming' || packet.protocol !== 4 ||
             typeof packet.challengeId !== 'string' ||
             !/^[A-Za-z0-9_-]{8,100}$/.test(packet.challengeId)) {
           setConnectionStatus('The incoming challenge is invalid or uses an older version. Refresh both pages and retry.', 'error');
@@ -1924,7 +1924,7 @@
 
       case 'challenge-accepted':
         if (connectionRole === 'outgoing' && pendingChallenge &&
-            packet.protocol === 3 && packet.challengeId === pendingChallenge.id) {
+            packet.protocol === 4 && packet.challengeId === pendingChallenge.id) {
           clearConnectionAttemptTimer();
           myColour = pendingChallenge.inviterColour;
           selectedTimeControl = pendingChallenge.timeControl;
@@ -1934,7 +1934,7 @@
           updateTimeControlUi();
           setConnectedUi();
           pingAndBounce(el.youStrip);
-          sendPacket({ type: 'ready', protocol: 3, matchToken: activeMatchToken });
+          sendPacket({ type: 'ready', protocol: 4, matchToken: activeMatchToken });
           if (readyReceived && myColour === 'white') startAuthoritativeGame();
         }
         break;
@@ -1955,7 +1955,7 @@
         break;
 
       case 'ready':
-        if (packet.protocol === 3 && packet.matchToken === activeMatchToken &&
+        if (packet.protocol === 4 && packet.matchToken === activeMatchToken &&
             activeMatchToken && !gameOver && !gameStarted && !readyReceived) {
           readyReceived = true;
           if (myColour === 'white') startAuthoritativeGame();
@@ -1963,7 +1963,7 @@
         break;
 
       case 'game-start':
-        if (packet.protocol === 3 && myColour === 'black' && !gameOver && !gameStarted &&
+        if (packet.protocol === 4 && myColour === 'black' && !gameOver && !gameStarted &&
             typeof packet.gameId === 'string' &&
             (!gameId || packet.gameId === gameId) &&
             packet.matchToken === activeMatchToken) {
@@ -2119,7 +2119,7 @@
         break;
 
       case 'rematch-ready':
-        if (!gameOver && packet.protocol === 3 && packet.gameId === gameId &&
+        if (!gameOver && packet.protocol === 4 && packet.gameId === gameId &&
             packet.requestId === lastRematchId && !readyReceived) {
           readyReceived = true;
           if (myColour === 'white' && !gameStarted) startAuthoritativeGame();
@@ -3248,7 +3248,7 @@
     GameClock.start();
     const packet = {
       type: 'game-start',
-      protocol: 3,
+      protocol: 4,
       gameId: gameId,
       matchToken: activeMatchToken,
       timeControl: selectedTimeControl,
@@ -3321,11 +3321,11 @@
     setConnectedUi();
     if (!sendPacket({
       type: 'challenge-accepted',
-      protocol: 3,
+      protocol: 4,
       challengeId: challenge.id
     })) return;
     bounceElement(el.youStrip);
-    sendPacket({ type: 'ready', protocol: 3, matchToken: activeMatchToken });
+    sendPacket({ type: 'ready', protocol: 4, matchToken: activeMatchToken });
   }
 
   function declineIncomingChallenge() {
@@ -3473,7 +3473,7 @@
     updateHighlights();
     updateGameUi();
     persistGameSession();
-    sendPacket({ type: 'rematch-ready', protocol: 3, gameId: gameId, requestId: requestId });
+    sendPacket({ type: 'rematch-ready', protocol: 4, gameId: gameId, requestId: requestId });
   }
 
   function sendChatMessage(message) {
