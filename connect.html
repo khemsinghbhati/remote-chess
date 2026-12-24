@@ -53,6 +53,39 @@
           <button class="button button-soft button-small" id="copyIDButton" type="button">Copy code</button>
         </div>
 
+        <section class="time-setup-card" id="timeSetupPanel" aria-labelledby="timeSetupTitle">
+          <div class="time-setup-heading">
+            <div>
+              <span class="small-label">BEFORE THE GAME</span>
+              <h2 id="timeSetupTitle">Choose your time control</h2>
+            </div>
+            <span class="time-setup-icon" aria-hidden="true">⏱</span>
+          </div>
+          <div class="time-presets" role="group" aria-label="Preset chess time controls">
+            <button class="preset-button" type="button" data-min="1" data-inc="0">1 + 0</button>
+            <button class="preset-button active" type="button" data-min="3" data-inc="2" aria-pressed="true">3 + 2</button>
+            <button class="preset-button" type="button" data-min="5" data-inc="0">5 + 0</button>
+            <button class="preset-button" type="button" data-min="10" data-inc="0">10 + 0</button>
+            <button class="preset-button" type="button" data-min="15" data-inc="10">15 + 10</button>
+            <button class="preset-button" type="button" data-min="0" data-inc="0">No clock</button>
+            <button class="preset-button custom-preset-button" id="customTimeButton" type="button" aria-pressed="false">Custom</button>
+          </div>
+          <div class="custom-time-fields" id="customTimeFields" hidden>
+            <label>Minutes
+              <input id="customMinutes" type="number" min="1" max="180" step="1" value="5" inputmode="numeric">
+            </label>
+            <label>Increment (seconds)
+              <input id="customIncrement" type="number" min="0" max="60" step="1" value="3" inputmode="numeric">
+            </label>
+            <button class="button button-soft button-small" id="applyCustomTime" type="button">Apply custom time</button>
+            <p class="field-help" id="customTimeError" role="alert">Choose 1–180 minutes and an increment from 0–60 seconds.</p>
+          </div>
+          <div class="time-setup-footer">
+            <span id="selectedTimeLabel">Selected: 3 minutes + 2 seconds per move</span>
+            <span class="time-setup-note">The player who sends the invite chooses for both players.</span>
+          </div>
+        </section>
+
         <form id="connectForm" class="connect-form" novalidate>
           <label for="toConnectID">Your friend's player code</label>
           <div class="input-row">
@@ -87,6 +120,7 @@
             <div class="player-strip opponent-strip">
               <div class="player-avatar avatar-lilac" aria-hidden="true">♟</div>
               <div class="player-details"><strong id="opponentLabel">Opponent</strong><span id="opponentColour">Black</span></div>
+              <time class="chess-clock" id="opponent-clock" aria-label="Opponent remaining time">03:02</time>
               <span class="player-tag">FRIEND</span>
             </div>
 
@@ -97,6 +131,7 @@
             <div class="player-strip you-strip">
               <div class="player-avatar avatar-mint" aria-hidden="true">♞</div>
               <div class="player-details"><strong id="youLabel">You</strong><span id="yourColour">White</span></div>
+              <time class="chess-clock" id="player-clock" aria-label="Your remaining time">03:02</time>
               <span class="player-tag you-tag">YOU</span>
             </div>
 
@@ -118,7 +153,7 @@
             <section class="card controls-card">
               <div class="card-heading">
                 <div><span class="small-label">GAME CONTROLS</span><h2>Keep it friendly</h2></div>
-                <span class="heading-emoji" aria-hidden="true">🌷</span>
+                <button class="sound-toggle button button-quiet button-small" id="soundToggleButton" type="button" aria-pressed="true" title="Mute game sounds">🔊 Sound on</button>
               </div>
               <div class="control-buttons">
                 <button class="button button-soft" id="drawButton" type="button"><span aria-hidden="true">🤝</span> Offer a draw</button>
