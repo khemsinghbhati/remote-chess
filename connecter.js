@@ -1916,15 +1916,19 @@
           inviterColour: resolveColourPreference(el.preferredColour.value)
         };
         pendingChallenge = offer;
+        updatePreGameControls();
         setConnectionStatus('Challenge sent to ' + opponentId + '. Waiting for acceptance…', 'ready');
         bounceElement(el.connectButton);
-        sendPacket({
+        if (!sendPacket({
           type: 'challenge',
           protocol: 4,
           challengeId: offer.id,
           timeControl: offer.timeControl,
           inviterColour: offer.inviterColour
-        });
+        })) {
+          failPendingConnection(conn, 'The challenge could not be sent. Please try again.');
+          return;
+        }
         connectionAttemptTimer = window.setTimeout(function () {
           if (connection === conn && pendingChallenge) {
             failPendingConnection(conn, 'Your friend did not respond to the challenge. You can send another one.');
@@ -2085,6 +2089,11 @@
           break;
         }
         showConnectView();
+        if (gameId && gameStarted && !gameOver) {
+          sendPacket({ type: 'challenge-rejected', challengeId: packet.challengeId });
+          break;
+        }
+        showConnectView();
         incomingChallenge = {
           id: packet.challengeId,
           timeControl: control,
@@ -2135,6 +2144,8 @@
           connectionRole = null;
           el.connectButton.disabled = false;
           setConnectionStatus('Your friend declined the challenge.', 'error');
+          showConnectView();
+          opponentId = '';
           pingAndBounce(el.connectButton);
           if (rejectedConnection) rejectedConnection.close();
         }
@@ -2285,6 +2296,15 @@
             /^[A-Za-z0-9_-]{8,100}$/.test(packet.requestId) &&
             packet.requestId !== lastRematchId && control &&
             ['white', 'black'].includes(packet.requesterColour)) {
+          if (pendingRematchId) {
+            if (playerId < opponentId) break;
+            pendingRematchId = null;
+            pendingRematchConfig = null;
+            el.rematchSetupPanel.hidden = true;
+            el.rematchButton.hidden = false;
+            el.rematchButton.disabled = false;
+            el.rematchStatus.textContent = 'Your friend also requested a rematch. Using their offer.';
+          }
           incomingRematchId = packet.requestId;
           incomingRematchConfig = {
             timeControl: control,
@@ -2294,6 +2314,8 @@
             'Time control: ' + describeTimeControl(control) + '. You will play ' +
             otherColour(packet.requesterColour) + '.';
           el.gameOverCard.hidden = true;
+          el.rematchSetupPanel.hidden = true;
+          el.rematchButton.hidden = false;
           el.boardGameOverlay.hidden = false;
           el.rematchPrompt.hidden = false;
           pingAndBounce(el.rematchPrompt);
@@ -3536,7 +3558,8 @@
   }
 
   function startAuthoritativeGame() {
-    if (myColour !== 'white' || gameStarted || !readyReceived || !connection || !connection.open) return;
+    if (myColour !== 'white' || gameOver || gameStarted || !activeMatchToken ||
+        !readyReceived || !connection || !connection.open) return;
     gameId = gameId || makeRequestId('game');
     gameStarted = true;
     gameResult = null;
@@ -3642,10 +3665,13 @@
     const declinedConnection = connection;
     sendPacket({ type: 'challenge-rejected', challengeId: challenge.id });
     incomingChallenge = null;
+    updatePreGameControls();
     connection = null;
     connectionRole = null;
+    opponentId = '';
     el.incomingChallengePrompt.hidden = true;
     el.connectButton.disabled = false;
+    showConnectView();
     setConnectionStatus('You declined the challenge.', 'error');
     bounceElement(el.connectButton);
     declinedConnection.close();
@@ -3653,6 +3679,10 @@
 
   function requestRematch() {
     if (!gameOver || pendingRematchId) return;
+    el.rematchCustomTimeFields.hidden = true;
+    el.rematchCustomTimeError.classList.remove('visible');
+    el.rematchCustomTimeButton.classList.remove('active');
+    el.rematchCustomTimeButton.setAttribute('aria-pressed', 'false');
     bounceElement(el.rematchSetupPanel);
     rematchTimeControl = {
       minutes: selectedTimeControl.minutes,
@@ -3697,7 +3727,10 @@
     } else {
       pendingRematchId = null;
       pendingRematchConfig = null;
+      el.rematchSetupPanel.hidden = false;
+      el.rematchButton.hidden = true;
       el.rematchButton.disabled = false;
+      el.rematchStatus.textContent = 'The offer could not be sent. Check the connection and retry.';
     }
   }
 
@@ -3719,6 +3752,8 @@
     incomingRematchId = null;
     incomingRematchConfig = null;
     el.rematchPrompt.hidden = true;
+    el.rematchSetupPanel.hidden = true;
+    el.rematchButton.hidden = false;
     el.gameOverCard.hidden = false;
     bounceElement(el.gameOverCard);
     sendPacket({ type: 'rematch-decline', gameId: gameId, requestId: requestId });
@@ -3780,8 +3815,10 @@
     addChatMessage('Remote Chess', 'The rematch is ready. Good luck!', 'system');
     updateHighlights();
     updateGameUi();
-    persistGameSession();
-    sendPacket({ type: 'rematch-ready', protocol: 4, gameId: gameId, requestId: requestId });
+    if (!sendPacket({ type: 'rematch-ready', protocol: 4, gameId: gameId, requestId: requestId })) {
+      el.boardHint.textContent = 'The rematch could not be announced. Reconnect to continue.';
+      showToast('Could not start the rematch.', 'error');
+    }
   }
 
   function sendChatMessage(message) {
