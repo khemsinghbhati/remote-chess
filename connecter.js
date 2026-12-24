@@ -592,11 +592,15 @@
     };
   }
 
-  function validateGameSnapshot(snapshot) {
+  function validateGameSnapshot(snapshot, expectedOpponentId) {
     if (!snapshot || typeof snapshot !== 'object' ||
         snapshot.version !== GAME_SESSION_VERSION ||
         typeof snapshot.gameId !== 'string' ||
         !/^[A-Za-z0-9_-]{8,140}$/.test(snapshot.gameId) ||
+        typeof snapshot.opponentId !== 'string' ||
+        !/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/.test(snapshot.opponentId) ||
+        snapshot.opponentId === playerId ||
+        (expectedOpponentId && snapshot.opponentId !== expectedOpponentId) ||
         !['white', 'black'].includes(snapshot.myColour) ||
         typeof snapshot.fen !== 'string' || snapshot.fen.length > 120 ||
         !Array.isArray(snapshot.history) || snapshot.history.length > 600 ||
@@ -709,7 +713,10 @@
   }
 
   function restoreGameSnapshot(snapshot, perspective) {
-    const validated = validateGameSnapshot(snapshot);
+    const validated = validateGameSnapshot(
+      snapshot,
+      perspective === 'remote' ? playerId : null
+    );
     if (!validated) return null;
 
     game = validated.game;
@@ -729,6 +736,7 @@
     if (latestMove) lastMove = { from: latestMove.from, to: latestMove.to };
 
     GameClock.configure(selectedTimeControl);
+    updateTimeControlUi();
     const restoredClock = adjustedClockState(snapshot.clockState, snapshot.clockCapturedAt);
     if (!GameClock.start(restoredClock)) return null;
     if (!gameStarted) GameClock.stop();
@@ -754,8 +762,9 @@
   }
 
   function applyRemoteGameSnapshot(snapshot, senderColour) {
-    const validated = validateGameSnapshot(snapshot);
+    const validated = validateGameSnapshot(snapshot, playerId);
     if (!validated || snapshot.gameId !== gameId) return 'invalid';
+    if (gameOver && !snapshot.gameOver) return 'conflict';
     const localHistory = game.history();
     const remoteHistory = snapshot.history;
     const remoteIsNewer = remoteHistory.length > localHistory.length &&
@@ -771,18 +780,23 @@
     }
 
     const shouldAdoptRemote = remoteIsNewer || authoritativeConflict;
-    const shouldAdoptRemoteClock = shouldAdoptRemote ||
-      (historiesMatch && senderColour === 'white' && myColour === 'black');
+    const remoteGameIsRunning = snapshot.gameStarted === true && snapshot.gameOver !== true;
+    const shouldAdoptRemoteLifecycle = remoteGameIsRunning && !gameStarted && historiesMatch;
+    const shouldAdoptRemoteClock = remoteGameIsRunning &&
+      (shouldAdoptRemote || shouldAdoptRemoteLifecycle ||
+        (historiesMatch && senderColour === 'white' && myColour === 'black'));
 
     if (shouldAdoptRemote) {
+      const wasGameStarted = gameStarted;
       game = validated.game;
       currentPly = remoteHistory.length;
       selectedTimeControl = validated.timeControl;
-      gameStarted = snapshot.gameStarted && !snapshot.gameOver;
-      gameOver = false;
+      gameStarted = wasGameStarted || remoteGameIsRunning;
       const verboseHistory = game.history({ verbose: true });
       const latestMove = verboseHistory.length ? verboseHistory[verboseHistory.length - 1] : null;
       lastMove = latestMove ? { from: latestMove.from, to: latestMove.to } : null;
+    } else if (shouldAdoptRemoteLifecycle) {
+      gameStarted = true;
     }
 
     if (shouldAdoptRemoteClock) {
@@ -1766,7 +1780,8 @@
           selectedTimeControl = receivedControl;
           GameClock.configure(selectedTimeControl);
           updateTimeControlUi();
-          if (!GameClock.start(packet.clockState)) {
+          const initialClock = adjustedClockState(packet.clockState, packet.clockCapturedAt);
+          if (!GameClock.start(initialClock)) {
             setConnectionStatus('The received clock state was invalid. Please reconnect.', 'error');
             break;
           }
@@ -1917,7 +1932,7 @@
   }
 
   function receiveMove(packet) {
-    if (!packet || gameOver || !gameStarted) return;
+    if (!packet) return;
     if (packet.gameId && packet.gameId !== gameId) {
       sendPacket({ type: 'sync-request', gameId: gameId });
       return;
@@ -1954,6 +1969,10 @@
       }
       return;
     }
+
+    // A duplicate of the final move still needs an acknowledgement after
+    // the position has ended the game.
+    if (gameOver || !gameStarted) return;
 
     const expectedPly = currentPly + 1;
     if (packet.ply !== expectedPly ||
@@ -2694,7 +2713,8 @@
       protocol: 3,
       gameId: gameId,
       timeControl: selectedTimeControl,
-      clockState: GameClock.snapshot()
+      clockState: GameClock.snapshot(),
+      clockCapturedAt: Date.now()
     };
     if (!sendPacket(packet)) {
       gameStarted = false;
