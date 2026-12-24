@@ -162,7 +162,15 @@
       onSnapEnd: onSnapEnd
     };
     board = Chessboard('myBoard', config);
+
+    // Keep touch gestures inside the board. A finger can either tap a square
+    // or press a piece and release it over its destination.
     el.myBoard.addEventListener('click', handleBoardClick);
+    el.myBoard.addEventListener('touchstart', handleBoardTouchStart, { passive: false });
+    el.myBoard.addEventListener('touchmove', handleBoardTouchMove, { passive: false });
+    el.myBoard.addEventListener('touchend', handleBoardTouchEnd, { passive: false });
+    el.myBoard.addEventListener('touchcancel', handleBoardTouchCancel, { passive: false });
+
     window.requestAnimationFrame(function () {
       if (board) board.resize();
       updateHighlights();
@@ -403,33 +411,40 @@
     updateHighlights();
   }
 
-  function handleBoardClick(event) {
-    if (Date.now() < suppressBoardClickUntil || !isPlayersTurn()) return;
-    const squareElement = event.target.closest('.square-55d63');
-    if (!squareElement) return;
+  function getSquareFromTarget(target) {
+    if (!target || typeof target.closest !== 'function') return null;
+    const squareElement = target.closest('.square-55d63');
+    if (!squareElement || !el.myBoard.contains(squareElement)) return null;
+
     const squareClass = Array.from(squareElement.classList).find(function (name) {
       return /^square-[a-h][1-8]$/.test(name);
     });
-    if (!squareClass) return;
+    return squareClass ? squareClass.slice(7) : null;
+  }
 
-    const square = squareClass.slice(7);
+  function processSquareTap(square) {
+    if (!square || !isPlayersTurn()) return;
     const piece = game.get(square);
 
+    // First tap selects one of your pieces.
     if (!selectedSquare) {
       if (piece && piece.color === sideCode(myColour)) selectSquare(square);
       return;
     }
 
+    // Tapping the selected piece again clears the selection.
     if (square === selectedSquare) {
       clearSelection();
       return;
     }
 
+    // Tapping another friendly piece changes the selection.
     if (piece && piece.color === sideCode(myColour)) {
       selectSquare(square);
       return;
     }
 
+    // Tapping a destination square completes the move.
     const move = playMove(selectedSquare, square, false);
     if (move) {
       clearSelection();
@@ -438,6 +453,83 @@
     } else if (!piece) {
       clearSelection();
     }
+  }
+
+  function handleBoardClick(event) {
+    if (Date.now() < suppressBoardClickUntil) return;
+    processSquareTap(getSquareFromTarget(event.target));
+  }
+
+  let activeBoardTouch = null;
+
+  function handleBoardTouchStart(event) {
+    // Disallow browser panning/zoom gestures while a finger is on the board.
+    if (event.touches.length !== 1) {
+      activeBoardTouch = null;
+      return;
+    }
+
+    const touch = event.touches[0];
+    const touchedElement = document.elementFromPoint(touch.clientX, touch.clientY);
+    activeBoardTouch = {
+      startSquare: getSquareFromTarget(touchedElement || event.target),
+      startX: touch.clientX,
+      startY: touch.clientY
+    };
+    event.preventDefault();
+  }
+
+  function handleBoardTouchMove(event) {
+    if (!activeBoardTouch) return;
+    event.preventDefault();
+  }
+
+  function handleBoardTouchEnd(event) {
+    if (!activeBoardTouch) return;
+    event.preventDefault();
+
+    const touch = event.changedTouches[0];
+    const targetElement = document.elementFromPoint(touch.clientX, touch.clientY);
+    const targetSquare = getSquareFromTarget(targetElement);
+    const sourceSquare = activeBoardTouch.startSquare;
+    const distance = Math.hypot(
+      touch.clientX - activeBoardTouch.startX,
+      touch.clientY - activeBoardTouch.startY
+    );
+    activeBoardTouch = null;
+
+    // Suppress the synthetic click some mobile browsers send after touchend.
+    suppressBoardClickUntil = Date.now() + 450;
+
+    if (!isPlayersTurn() || !sourceSquare || !targetSquare) return;
+
+    const sourcePiece = game.get(sourceSquare);
+    const isPieceDrag = distance > 10 &&
+      sourcePiece &&
+      sourcePiece.color === sideCode(myColour) &&
+      sourceSquare !== targetSquare;
+
+    if (isPieceDrag) {
+      const move = playMove(sourceSquare, targetSquare, false);
+      if (!move) {
+        selectedSquare = sourceSquare;
+        updateHighlights();
+      } else {
+        clearSelection();
+        if (board) board.position(game.fen());
+        updateHighlights();
+      }
+      return;
+    }
+
+    // A stationary touch behaves like a tap, so tap-to-select followed by
+    // tap-to-move remains available alongside press-and-release dragging.
+    if (distance <= 10) processSquareTap(targetSquare);
+  }
+
+  function handleBoardTouchCancel(event) {
+    if (event.cancelable) event.preventDefault();
+    activeBoardTouch = null;
   }
 
   function selectSquare(square) {
