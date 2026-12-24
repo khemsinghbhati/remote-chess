@@ -1561,9 +1561,10 @@
     const connected = !!connection && connection.open;
     el.drawButton.disabled = !connected || !gameStarted || gameOver || drawOfferSent;
     el.resignButton.disabled = !connected || !gameStarted || gameOver;
-    el.chatInput.disabled = !connected || !gameStarted || gameOver;
+    const chatUnavailable = !connected || (!gameStarted && !gameOver);
+    el.chatInput.disabled = chatUnavailable;
     const sendButton = el.chatForm.querySelector('button');
-    if (sendButton) sendButton.disabled = !connected || !gameStarted || gameOver;
+    if (sendButton) sendButton.disabled = chatUnavailable;
   }
 
   function finishGame(winner, message) {
