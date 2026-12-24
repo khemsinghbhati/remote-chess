@@ -1786,7 +1786,12 @@
       if (gameId && gameStarted && !gameOver) {
         persistGameSession();
         el.connectPanel.hidden = true;
+        el.gameShell.hidden = false;
         el.toConnectID.value = opponentId;
+      } else if (gameOver && gameId) {
+        // Keep the finished board and result visible after the peer disconnects.
+        el.connectPanel.hidden = true;
+        el.gameShell.hidden = false;
       } else {
         el.connectPanel.hidden = false;
         el.gameShell.hidden = true;
