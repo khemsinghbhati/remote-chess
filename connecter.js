@@ -1256,8 +1256,46 @@
     }
   }
 
+  el.timePresets.forEach(function (button) {
+    button.addEventListener('click', function () {
+      if (gameStarted) return;
+      el.customTimeFields.hidden = true;
+      el.customTimeError.classList.remove('visible');
+      setTimeControl(Number(button.dataset.min), Number(button.dataset.inc));
+    });
+  });
+
+  el.customTimeButton.addEventListener('click', function () {
+    el.customTimeFields.hidden = !el.customTimeFields.hidden;
+    if (!el.customTimeFields.hidden) {
+      el.customTimeButton.classList.add('active');
+      el.customTimeButton.setAttribute('aria-pressed', 'true');
+      el.customMinutes.focus();
+    } else {
+      updateTimeControlUi();
+    }
+  });
+
+  el.applyCustomTime.addEventListener('click', function () {
+    const minutes = Number(el.customMinutes.value);
+    const increment = Number(el.customIncrement.value);
+    const control = normalizeTimeControl({ minutes: minutes, increment: increment });
+    if (!control || control.minutes === 0) {
+      el.customTimeError.classList.add('visible');
+      return;
+    }
+    el.customTimeError.classList.remove('visible');
+    setTimeControl(control.minutes, control.increment);
+    el.customTimeFields.hidden = true;
+  });
+
+  el.soundToggleButton.addEventListener('click', function () {
+    SoundFX.toggle();
+  });
+
   el.connectForm.addEventListener('submit', function (event) {
     event.preventDefault();
+    SoundFX.unlock();
     connectToOpponent(el.toConnectID.value);
   });
 
