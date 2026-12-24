@@ -746,6 +746,7 @@
   }
 
   function receiveState(packet) {
+    if (gameOver || !gameStarted) return;
     if (typeof packet.fen !== 'string' || packet.fen.length > 120 ||
         !Array.isArray(packet.history) || packet.history.length > 600) return;
     const replacement = new Chess();
@@ -1299,6 +1300,9 @@
   el.soundToggleButton.addEventListener('click', function () {
     SoundFX.toggle();
   });
+
+  document.addEventListener('pointerdown', SoundFX.unlock, { once: true, passive: true });
+  document.addEventListener('keydown', SoundFX.unlock, { once: true });
 
   el.connectForm.addEventListener('submit', function (event) {
     event.preventDefault();
