@@ -160,7 +160,7 @@
   let annotationSvg = null;
   let annotationBoardElement = null;
   let rightPointerGesture = null;
-  let activeMouseTap = null;
+  let activeBoardPointer = null;
   let activeBoardTouch = null;
   let selectedTimeControl = { minutes: 3, increment: 2 };
   let rematchTimeControl = { minutes: 3, increment: 2 };
@@ -1055,14 +1055,14 @@
 
   function initializeBoard() {
     const config = {
-      draggable: true,
+      // Mouse and touch dragging are managed by our own pointer/touch state
+      // machines. Keeping Chessboard.js draggable disabled prevents its
+      // temporary body-level drag image from competing with our handlers.
+      draggable: false,
       position: game.fen(),
       orientation: myColour,
       showNotation: true,
-      pieceTheme: 'img/chesspieces/wikipedia/{piece}.png',
-      onDragStart: onDragStart,
-      onDrop: onDrop,
-      onSnapEnd: onSnapEnd
+      pieceTheme: 'img/chesspieces/wikipedia/{piece}.png'
     };
     board = Chessboard('myBoard', config);
 
@@ -1086,11 +1086,9 @@
     // Left-button clicks use the same select-then-destination behavior as
     // mobile taps. Real mouse drags are left to Chessboard.js.
     el.myBoard.addEventListener('pointerdown', handleBoardLeftPointerDown, true);
-    // Chessboard.js places a temporary drag image on <body> as soon as a
-    // piece is pressed. That image can receive pointerup outside #myBoard.
-    // Listen at window level so piece clicks are still observed.
-    window.addEventListener('pointerup', handleBoardLeftPointerUp, true);
-    window.addEventListener('pointercancel', handleBoardLeftPointerCancel, true);
+    el.myBoard.addEventListener('pointermove', handleBoardLeftPointerMove, true);
+    el.myBoard.addEventListener('pointerup', handleBoardLeftPointerUp, true);
+    el.myBoard.addEventListener('pointercancel', handleBoardLeftPointerCancel, true);
 
     window.requestAnimationFrame(function () {
       if (board) board.resize();
@@ -2302,31 +2300,6 @@
     return isBoardInteractive() && game.turn() !== sideCode(myColour);
   }
 
-  function onDragStart(source, piece) {
-    if (!isBoardInteractive()) return false;
-    clearHoverHighlights();
-    const pieceColour = piece.charAt(0);
-    if (pieceColour !== sideCode(myColour)) return false;
-    selectedSquare = source;
-    return true;
-  }
-
-  function onDrop(source, target) {
-    suppressBoardClickUntil = Date.now() + 250;
-    const result = submitBoardMove(source, target, true);
-    if (!result) {
-      selectedSquare = null;
-      updateHighlights();
-      return 'snapback';
-    }
-    return undefined;
-  }
-
-  function onSnapEnd() {
-    if (board) board.position(game.fen());
-    updateHighlights();
-  }
-
   function getSquareFromTarget(target) {
     if (!target || typeof target.closest !== 'function') return null;
     const squareElement = target.closest('.square-55d63');
@@ -2644,60 +2617,136 @@
       });
   }
 
+  function startMousePieceDrag(gesture, event) {
+    if (!gesture || gesture.dragging || !gesture.sourceImage) return false;
+    const rect = gesture.sourceImage.getBoundingClientRect();
+    const ghost = gesture.sourceImage.cloneNode(true);
+    ghost.removeAttribute('id');
+    ghost.classList.add('touch-drag-ghost');
+    Object.assign(ghost.style, {
+      position: 'fixed',
+      left: event.clientX + 'px',
+      top: event.clientY + 'px',
+      width: rect.width + 'px',
+      height: rect.height + 'px',
+      maxWidth: 'none',
+      maxHeight: 'none',
+      margin: '0',
+      zIndex: '10000',
+      opacity: '0.96',
+      transform: 'translate(-50%, -50%) scale(1.06)',
+      pointerEvents: 'none',
+      objectFit: 'contain'
+    });
+    document.body.appendChild(ghost);
+    gesture.dragging = true;
+    gesture.ghost = ghost;
+    gesture.sourceOpacity = gesture.sourceImage.style.opacity;
+    gesture.sourceImage.style.opacity = '0.22';
+    return true;
+  }
+
   function handleBoardLeftPointerDown(event) {
     if (event.pointerType !== 'mouse' || event.button !== 0) return;
     const square = getSquareFromTarget(event.target);
-    if (!square) {
-      activeMouseTap = null;
+    if (!square || !isBoardInteractive()) {
+      activeBoardPointer = null;
       return;
     }
-
-    activeMouseTap = {
+    const piece = game.get(square);
+    const squareElement = el.myBoard.querySelector('.square-' + square);
+    const sourceImage = squareElement ? squareElement.querySelector('img') : null;
+    activeBoardPointer = {
       pointerId: event.pointerId,
       square: square,
       startX: event.clientX,
       startY: event.clientY,
-      selectedBeforeClick: selectedSquare
+      sourceImage: piece && piece.color === sideCode(myColour) ? sourceImage : null,
+      dragging: false,
+      ghost: null,
+      sourceOpacity: '',
+      destination: null
     };
+    try { el.myBoard.setPointerCapture(event.pointerId); } catch (error) {}
+  }
+
+  function handleBoardLeftPointerMove(event) {
+    const gesture = activeBoardPointer;
+    if (!gesture || event.pointerType !== 'mouse' || event.pointerId !== gesture.pointerId) return;
+    const distance = Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY);
+    if (!gesture.dragging && distance > 7 && gesture.sourceImage) {
+      startMousePieceDrag(gesture, event);
+    }
+    if (!gesture.dragging) return;
+    if (event.cancelable) event.preventDefault();
+    if (gesture.ghost) {
+      gesture.ghost.style.left = event.clientX + 'px';
+      gesture.ghost.style.top = event.clientY + 'px';
+    }
+    clearHoverHighlights();
+    const origin = el.myBoard.querySelector('.square-' + gesture.square);
+    if (origin) origin.classList.add('square-hover-origin');
+    const destination = getSquareFromPoint(event.clientX, event.clientY);
+    gesture.destination = destination;
+    if (destination && destination !== gesture.square) {
+      const target = el.myBoard.querySelector('.square-' + destination);
+      const targetPiece = game.get(destination);
+      if (target) target.classList.add(
+        targetPiece && targetPiece.color !== sideCode(myColour) ?
+          'square-hover-capture' : 'square-hover-target'
+      );
+    }
+  }
+
+  function cleanupMousePieceDrag(gesture) {
+    if (!gesture) return;
+    if (gesture.ghost && gesture.ghost.parentNode) gesture.ghost.parentNode.removeChild(gesture.ghost);
+    if (gesture.sourceImage) gesture.sourceImage.style.opacity = gesture.sourceOpacity || '';
+    clearHoverHighlights();
   }
 
   function handleBoardLeftPointerUp(event) {
-    if (!activeMouseTap || event.pointerType !== 'mouse' ||
-        event.pointerId !== activeMouseTap.pointerId) return;
-
-    const gesture = activeMouseTap;
-    activeMouseTap = null;
-    // Do not use elementFromPoint here: Chessboard.js's temporary drag
-    // image can cover the square and is attached outside the board.
-    const destination = getSquareFromPoint(event.clientX, event.clientY);
-    const distance = Math.hypot(
-      event.clientX - gesture.startX,
-      event.clientY - gesture.startY
-    );
-
-    // A click must begin and end on the same square with almost no pointer
-    // movement. Larger movements are genuine piece drags handled by the board.
-    if (distance > 7 || destination !== gesture.square) return;
-
-    // Chessboard.js also listens for mouse down/up. Defer our click action
-    // until its mouse-up/drop callback has completed, then ignore the
-    // synthetic click event so each physical click is processed exactly once.
+    const gesture = activeBoardPointer;
+    if (!gesture || event.pointerType !== 'mouse' || event.pointerId !== gesture.pointerId) return;
+    activeBoardPointer = null;
     suppressBoardClickUntil = Date.now() + 600;
-    window.setTimeout(function () {
-      // Chessboard.js may have called onDragStart/onDrop for this same click.
-      // Restore the selection state from before the pointer press so a click
-      // on the selected piece deselects it, and a click on another own piece
-      // changes selection instead of losing the original source square.
-      selectedSquare = gesture.selectedBeforeClick;
-      clearHoverHighlights();
+    const distance = Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY);
+    const destination = getSquareFromPoint(event.clientX, event.clientY);
+    try { el.myBoard.releasePointerCapture(event.pointerId); } catch (error) {}
+
+    if (gesture.dragging) {
+      cleanupMousePieceDrag(gesture);
+      if (destination && destination !== gesture.square) {
+        const targetPiece = game.get(destination);
+        if (targetPiece && targetPiece.color === sideCode(myColour)) {
+          selectSquare(destination);
+        } else {
+          submitBoardMove(gesture.square, destination, false);
+        }
+      } else if (destination === gesture.square && distance <= 7) {
+        processSquareTap(gesture.square);
+      }
+      // Always render the authoritative Chess.js position. This also cleans
+      // up invalid moves (including moves that fail to answer check) and
+      // queued premoves, without relying on Chessboard.js drag callbacks.
+      if (board) board.position(game.fen());
+      updateHighlights();
+      return;
+    }
+
+    cleanupMousePieceDrag(gesture);
+    if (distance <= 7 && destination === gesture.square) {
       processSquareTap(gesture.square);
-    }, 0);
+    }
   }
 
   function handleBoardLeftPointerCancel(event) {
-    if (activeMouseTap && event.pointerId === activeMouseTap.pointerId) {
-      activeMouseTap = null;
-    }
+    if (!activeBoardPointer || event.pointerId !== activeBoardPointer.pointerId) return;
+    const gesture = activeBoardPointer;
+    activeBoardPointer = null;
+    cleanupMousePieceDrag(gesture);
+    if (board) board.position(game.fen());
+    updateHighlights();
   }
 
   function handleBoardClick(event) {
