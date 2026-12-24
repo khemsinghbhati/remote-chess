@@ -156,32 +156,8 @@
               <span class="board-foot-note"><i></i> <span id="boardHint">Tap a piece, then a square to move.</span></span>
             </div>
 
-            <div class="promotion-panel" id="promotionPanel">
-              <span>Promote your pawn to:</span>
-              <button type="button" data-promotion="q" aria-pressed="true" title="Queen">♕</button>
-              <button type="button" data-promotion="r" aria-pressed="false" title="Rook">♖</button>
-              <button type="button" data-promotion="b" aria-pressed="false" title="Bishop">♗</button>
-              <button type="button" data-promotion="n" aria-pressed="false" title="Knight">♘</button>
-            </div>
-          </section>
-
-          <aside class="side-column">
-            <section class="card controls-card">
-              <div class="card-heading">
-                <div><span class="small-label">GAME CONTROLS</span><h2>Keep it friendly</h2></div>
-                <button class="sound-toggle button button-quiet button-small" id="soundToggleButton" type="button" aria-pressed="true" title="Mute game sounds">🔊 Sound on</button>
-              </div>
-              <div class="control-buttons">
-                <button class="button button-soft" id="drawButton" type="button"><span aria-hidden="true">🤝</span> Offer a draw</button>
-                <button class="button button-danger-quiet" id="resignButton" type="button"><span aria-hidden="true">🏳</span> Resign</button>
-              </div>
-              <div class="prompt-card" id="drawPrompt" hidden>
-                <p><strong>Your friend offered a draw.</strong><br>Happy to call it even?</p>
-                <div class="prompt-actions">
-                  <button class="button button-primary button-small" id="acceptDrawButton" type="button">Accept</button>
-                  <button class="button button-quiet button-small" id="declineDrawButton" type="button">Not yet</button>
-                </div>
-              </div>
+            <div class="board-game-overlay" id="boardGameOverlay" hidden>
+              <div class="board-overlay-panel">
               <div class="prompt-card" id="rematchPrompt" hidden>
                 <p><strong>Your friend wants a rematch!</strong><br><span id="rematchDetails"></span></p>
                 <div class="prompt-actions">
@@ -233,6 +209,45 @@
                 </div>
                 <p class="rematch-status" id="rematchStatus" aria-live="polite"></p>
               </div>
+              </div>
+            </div>
+
+            <div class="promotion-panel" id="promotionPanel">
+              <span>Promote your pawn to:</span>
+              <button type="button" data-promotion="q" aria-pressed="true" title="Queen">♕</button>
+              <button type="button" data-promotion="r" aria-pressed="false" title="Rook">♖</button>
+              <button type="button" data-promotion="b" aria-pressed="false" title="Bishop">♗</button>
+              <button type="button" data-promotion="n" aria-pressed="false" title="Knight">♘</button>
+            </div>
+          </section>
+
+          <aside class="side-column">
+            <section class="card moves-card" aria-label="Move list">
+              <div class="card-heading moves-heading">
+                <div><span class="small-label">GAME HISTORY</span><h2>Moves</h2></div>
+                <span class="move-total" id="moveTotal">0 moves</span>
+              </div>
+              <div class="move-list" id="moveList" role="log" aria-live="polite" aria-label="Moves played">
+                <div class="move-list-empty">Moves will appear here.</div>
+              </div>
+            </section>
+            <section class="card controls-card">
+              <div class="card-heading">
+                <div><span class="small-label">GAME CONTROLS</span><h2>Keep it friendly</h2></div>
+                <button class="sound-toggle button button-quiet button-small" id="soundToggleButton" type="button" aria-pressed="true" title="Mute game sounds">🔊 Sound on</button>
+              </div>
+              <div class="control-buttons">
+                <button class="button button-soft" id="drawButton" type="button"><span aria-hidden="true">🤝</span> Offer a draw</button>
+                <button class="button button-danger-quiet" id="resignButton" type="button"><span aria-hidden="true">🏳</span> Resign</button>
+              </div>
+              <div class="prompt-card" id="drawPrompt" hidden>
+                <p><strong>Your friend offered a draw.</strong><br>Happy to call it even?</p>
+                <div class="prompt-actions">
+                  <button class="button button-primary button-small" id="acceptDrawButton" type="button">Accept</button>
+                  <button class="button button-quiet button-small" id="declineDrawButton" type="button">Not yet</button>
+                </div>
+              </div>
+
             </section>
 
             <section class="card chat-card">
