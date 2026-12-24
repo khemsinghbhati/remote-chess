@@ -971,12 +971,23 @@
   function initializeNativeSignaling() {
     if (nativeSignalSocket || nativeSignalDisabled || typeof WebSocket !== 'function') return;
     if (!nativeSignalToken) {
-      nativeSignalToken = Math.random().toString(36).slice(2) +
-        Math.random().toString(36).slice(2);
+      const tokenBytes = new Uint8Array(24);
+      if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+        window.crypto.getRandomValues(tokenBytes);
+      } else {
+        for (let i = 0; i < tokenBytes.length; i += 1) {
+          tokenBytes[i] = Math.floor(Math.random() * 256);
+        }
+      }
+      nativeSignalToken = Array.from(tokenBytes).map(function (value) {
+        return value.toString(16).padStart(2, '0');
+      }).join('');
     }
+    // PeerJS 1.5.5's published socket build reports protocol version 1.5.4.
+    // PeerServer currently ignores this query value, but match the client wire format.
     const url = 'wss://0.peerjs.com:443/peerjs?key=peerjs&id=' +
       encodeURIComponent(nativePeerId(playerId)) + '&token=' +
-      encodeURIComponent(nativeSignalToken) + '&version=1.5.5';
+      encodeURIComponent(nativeSignalToken) + '&version=1.5.4';
 
     try { nativeSignalSocket = new WebSocket(url); } catch (error) {
       console.warn('Could not create native signaling WebSocket:', error);
@@ -1214,7 +1225,7 @@
       } else {
         setConnectionStatus('The connection encountered a network error. Try reconnecting.', 'error');
       }
-    });;
+    });
   }
 
   function connectToOpponent(rawId) {
