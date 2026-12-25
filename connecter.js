@@ -157,6 +157,9 @@
   let savedGameSession = null;
   let pendingMovePackets = [];
   let moveRetryTimer = null;
+  let gameEndRetryTimer = null;
+  let pendingGameEndPacket = null;
+  let gameEndRetryAttempts = 0;
   let sessionPersistenceTimer = null;
   let automaticReconnectTimer = null;
   let resumeRetryTimer = null;
@@ -171,6 +174,8 @@
   let gameResult = null;
   const GAME_SESSION_VERSION = 1;
   const MOVE_RETRY_INTERVAL_MS = 1200;
+  const GAME_END_RETRY_INTERVAL_MS = 1000;
+  const MAX_GAME_END_RETRIES = 12;
   let GAME_SESSION_STORAGE_KEY = playerId ? 'remoteChessGame:' + playerId : '';
   let board = null;
   let gameOver = false;
@@ -705,6 +710,37 @@
       setConnectionStatus('The connection was interrupted. Please reconnect.', 'error');
       return false;
     }
+  }
+
+  function stopGameEndRetry() {
+    if (gameEndRetryTimer !== null) {
+      window.clearInterval(gameEndRetryTimer);
+      gameEndRetryTimer = null;
+    }
+    pendingGameEndPacket = null;
+    gameEndRetryAttempts = 0;
+  }
+
+  function startGameEndRetry(packet) {
+    stopGameEndRetry();
+    pendingGameEndPacket = packet;
+    sendPacket(packet);
+    gameEndRetryTimer = window.setInterval(function () {
+      if (!pendingGameEndPacket || gameEndRetryAttempts >= MAX_GAME_END_RETRIES) {
+        stopGameEndRetry();
+        return;
+      }
+      gameEndRetryAttempts += 1;
+      if (connection && connection.open) sendPacket(pendingGameEndPacket);
+    }, GAME_END_RETRY_INTERVAL_MS);
+  }
+
+  function acknowledgeGameEnd(packet) {
+    if (!packet || !pendingGameEndPacket ||
+        packet.gameId !== pendingGameEndPacket.gameId ||
+        packet.currentPly !== pendingGameEndPacket.currentPly ||
+        packet.winner !== pendingGameEndPacket.winner) return;
+    stopGameEndRetry();
   }
 
   function adjustedClockState(state, capturedAt) {
@@ -1394,6 +1430,7 @@
       window.clearTimeout(gameOverOverlayTimer);
       gameOverOverlayTimer = null;
     }
+    stopGameEndRetry();
     cancelActiveBoardInteractions();
     stopSessionPersistence();
     stopMoveRetryLoop();
@@ -2716,7 +2753,23 @@
         break;
 
       case 'game-end': {
-        if (gameOver || !gameStarted || packet.gameId !== gameId) break;
+        if (packet.gameId !== gameId) break;
+        // The final move can reach us before this terminal packet and finish
+        // the game locally. Acknowledge that already-applied result as well.
+        if (gameOver) {
+          if (gameResult && gameResult.winner === packet.winner &&
+              packet.currentPly === currentPly && packet.fen === game.fen() &&
+              Array.isArray(packet.history) && packet.history.length === currentPly) {
+            sendPacket({
+              type: 'game-end-ack',
+              gameId: gameId,
+              currentPly: currentPly,
+              winner: gameResult.winner
+            });
+          }
+          break;
+        }
+        if (!gameStarted) break;
         let candidate = null;
         let terminal = null;
         let valid = Array.isArray(packet.history) && typeof packet.fen === 'string' &&
@@ -2749,6 +2802,12 @@
           updateHighlights();
           applyFinalClockPacket(packet);
           finishGame(packet.winner, terminal.message, false, true, 'position-terminal');
+          sendPacket({
+            type: 'game-end-ack',
+            gameId: gameId,
+            currentPly: currentPly,
+            winner: packet.winner
+          });
         } else {
           sendPacket({ type: 'sync-request', gameId: gameId });
         }
@@ -2761,6 +2820,10 @@
 
       case 'move-ack':
         acknowledgeReliableMove(packet);
+        break;
+
+      case 'game-end-ack':
+        acknowledgeGameEnd(packet);
         break;
 
       case 'resume':
@@ -4192,7 +4255,7 @@
     GameClock.render();
 
     if (notifyPeer && connection && connection.open && gameId) {
-      sendPacket({
+      startGameEndRetry({
         type: 'game-end',
         gameId: gameId,
         winner: winner,
@@ -4528,6 +4591,7 @@
       window.clearTimeout(gameOverOverlayTimer);
       gameOverOverlayTimer = null;
     }
+    stopGameEndRetry();
     lastRematchId = requestId;
     gameId = 'rematch-' + requestId;
     activeMatchToken = requestId;
