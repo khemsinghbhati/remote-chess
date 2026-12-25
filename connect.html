@@ -35,14 +35,14 @@
     <main>
       <section class="connect-panel card" id="connectPanel">
         <div class="connect-intro">
-          <div class="eyebrow"><span class="eyebrow-dot"></span> YOUR CHESS ROOM</div>
-          <h1>Your chess room is <span class="heading-highlight">yours.</span></h1>
-          <p>Your unique player code is assigned automatically. Share it with a friend, or enter their code below to connect.</p>
+          <div class="eyebrow"><span class="eyebrow-dot"></span> PRIVATE CHESS ROOM</div>
+          <h1>Play chess, privately.</h1>
+          <p>Share your room code with a friend, or enter theirs below.</p>
         </div>
 
         <div class="player-code-card">
           <div>
-            <span class="small-label">YOUR AUTOMATIC PLAYER CODE</span>
+            <span class="small-label">YOUR ROOM CODE</span>
             <strong id="playerID">Assigning your code…</strong>
           </div>
           <button class="button button-soft button-small" id="copyIDButton" type="button" disabled>Copy code</button>
@@ -51,8 +51,7 @@
         <section class="time-setup-card" id="timeSetupPanel" aria-labelledby="timeSetupTitle">
           <div class="time-setup-heading">
             <div>
-              <span class="small-label">BEFORE THE GAME</span>
-              <h2 id="timeSetupTitle">Choose your time control</h2>
+              <h2 id="timeSetupTitle">Time control &amp; colour</h2>
             </div>
             <span class="time-setup-icon" aria-hidden="true">⏱</span>
           </div>
@@ -85,7 +84,6 @@
           </div>
           <div class="time-setup-footer">
             <span id="selectedTimeLabel">Selected: 3 minutes + 2 seconds per move</span>
-            <span class="time-setup-note">These settings will be included with your challenge.</span>
           </div>
         </section>
 
@@ -101,24 +99,10 @@
           <input type="password" id="matchPassphrase" minlength="12" maxlength="256"
                  placeholder="Use the same strong phrase on both devices"
                  autocomplete="off" autocapitalize="none" spellcheck="false">
-          <p class="security-help">Agree on a unique phrase through a separate trusted channel. Both players must enter it before connecting.</p>
-          <p class="security-help">For automatic reconnection after a temporary network loss, the phrase is kept only in this tab's memory after the field is cleared. It is never written to browser storage and is lost when the tab closes.</p>
-          <p class="security-help">Zero-Trace Mode disables saved-game recovery: refreshing or closing this tab loses the unfinished local game.</p>
-          <label class="zero-trace-toggle" for="zeroTraceMode">
-            <input type="checkbox" id="zeroTraceMode" checked>
-            Zero-Trace Mode — keep player ID and game data in memory only
-          </label>
+          <p class="security-help">Enter the same 12+ character passphrase on both devices. Nothing from this match is saved.</p>
           <div class="e2ee-banner e2ee-idle" id="e2eeStatusBanner" aria-live="polite">
-            Not connected. A shared passphrase is required.
+            Passphrase required to connect.
           </div>
-          <div class="e2ee-verification" id="e2eeVerificationControls" hidden>
-            <div class="safety-code-label">Compare this safety code with your friend:</div>
-            <strong class="safety-code-value" id="e2eeSafetyCode">----</strong>
-            <button class="button button-primary button-small" id="e2eeConfirmButton" type="button" disabled>
-              The codes match — verify peer
-            </button>
-          </div>
-          <p class="security-help">Do not confirm until both devices show exactly the same code. Compare it out-of-band (for example, by voice). The match remains locked until both players confirm.</p>
         </section>
 
         <form id="connectForm" class="connect-form" novalidate>
@@ -139,19 +123,12 @@
           </div>
         </div>
 
-        <div class="connect-hint">
-          <span class="hint-icon" aria-hidden="true">☀</span>
-          <p><strong>How to start:</strong> your code is created automatically. Share it with a friend, or enter their code above to send a challenge.</p>
-        </div>
         <p class="connection-message" id="connectionStatus" role="status" aria-live="polite">Getting your room ready…</p>
       </section>
 
       <section class="game-shell" id="gameShell" hidden>
         <div class="game-heading">
-          <div>
-            <div class="eyebrow"><span class="eyebrow-dot"></span> THE GAME IS ON</div>
-            <h1>A friendly little <span class="heading-highlight">showdown.</span></h1>
-          </div>
+          <div class="secure-game-pill"><span aria-hidden="true">🔒</span> End-to-end encrypted</div>
         </div>
 
         <div class="game-layout">
@@ -235,7 +212,7 @@
             <div class="board-foot">
               <span id="moveCount">Move 1</span>
               <span class="board-foot-note"><i></i> <span id="boardHint">Tap a piece, then a square to move.</span></span>
-              <button class="button button-danger-quiet button-small action-feedback" id="abandonSavedGameButton" type="button" hidden>Leave saved game</button>
+              <button class="button button-danger-quiet button-small action-feedback" id="abandonSavedGameButton" type="button" hidden>Leave game</button>
               <button class="button button-soft button-small action-feedback" id="reconnectNowButton" type="button" hidden>Reconnect now</button>
             </div>
 
@@ -261,7 +238,7 @@
             </section>
             <section class="card controls-card">
               <div class="card-heading">
-                <div><span class="small-label">GAME CONTROLS</span><h2>Keep it friendly</h2></div>
+                <h2>Controls</h2>
                 <button class="sound-toggle button button-quiet button-small" id="soundToggleButton" type="button" aria-pressed="true" title="Mute game sounds">🔊 Sound on</button>
               </div>
               <div class="control-buttons">
@@ -280,11 +257,11 @@
 
             <section class="card chat-card">
               <div class="card-heading chat-heading">
-                <div><span class="small-label">A LITTLE CHAT</span><h2>Say hello <span aria-hidden="true">💬</span></h2></div>
+                <h2>Encrypted chat</h2>
                 <span class="chat-online"><i></i> live</span>
               </div>
               <div class="chat-log" id="chatLog" role="log" aria-live="polite" aria-relevant="additions">
-                <div class="chat-welcome"><span aria-hidden="true">☘</span><p>Your chat lives here. Be kind, have fun!</p></div>
+                <div class="chat-welcome"><span aria-hidden="true">🔒</span><p>Messages stay in memory and vanish when you leave.</p></div>
               </div>
               <form class="chat-form" id="chatForm">
                 <label class="visually-hidden" for="chatInput">Write a message</label>
@@ -298,10 +275,27 @@
     </main>
 
     <footer class="app-footer">
-      <span>Made for friends who love a good game.</span>
+      <span>End-to-end encrypted · Match memory only · No game data stored.</span>
       <span class="footer-heart" aria-hidden="true">♥</span>
       <span>Play fair. Have fun.</span>
     </footer>
+  </div>
+
+  <div class="e2ee-modal-backdrop" id="e2eeVerificationControls" role="dialog" aria-modal="true" aria-labelledby="safetyCodeTitle" hidden>
+    <div class="e2ee-modal card">
+      <span class="small-label">VERIFY CONNECTION</span>
+      <h2 id="safetyCodeTitle">Confirm safety code</h2>
+      <p class="security-help">Check that your friend sees the exact same code before confirming.</p>
+      <strong class="safety-code-value" id="e2eeSafetyCode">----</strong>
+      <div class="prompt-actions">
+        <button class="button button-primary button-small" id="e2eeConfirmButton" type="button" disabled>
+          Codes match — unlock
+        </button>
+        <button class="button button-danger-quiet button-small" id="e2eeCancelButton" type="button">
+          Disconnect
+        </button>
+      </div>
+    </div>
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
