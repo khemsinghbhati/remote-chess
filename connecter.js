@@ -754,7 +754,7 @@
     const activeSnapshot = snapshot.gameStarted === true && snapshot.gameOver === false;
     const terminalSnapshot = snapshot.gameStarted === false && snapshot.gameOver === true &&
       snapshot.result && ['white', 'black', 'draw'].includes(snapshot.result.winner) &&
-      typeof snapshot.result.resultType === 'string';
+      ['position-terminal', 'external', 'timeout', 'resignation', 'draw-agreement'].includes(snapshot.result.resultType);
     if (!activeSnapshot && !terminalSnapshot) return null;
 
     const control = normalizeTimeControl(snapshot.timeControl);
@@ -962,6 +962,7 @@
     stopSessionPersistence();
     stopMoveRetryLoop();
     stopResumeRetryLoop();
+    stopHandshakeRetry();
     automaticReconnectAttempts = 0;
     if (automaticReconnectTimer !== null) {
       window.clearTimeout(automaticReconnectTimer);
@@ -1029,7 +1030,7 @@
     savedGameSession = snapshot;
     return {
       isTerminal: validated.isTerminal,
-      terminalResult: validated.terminalResult,
+      terminalResult: validated.isTerminal ? getTerminalResult(game) : validated.terminalResult,
       result: validated.result,
       clockExpiredOffline: offlineClockExpired
     };
@@ -2262,6 +2263,8 @@
           completedOpponentId && completedOpponentId === opponentId && gameResult) {
         setConnectedUi(true);
         showGameView();
+        el.rematchButton.disabled = false;
+        el.rematchStatus.textContent = '';
         setConnectionStatus('Your previous game has already ended. Sharing the final result…', 'ready');
         sendPacket({
           type: 'resume-rejected',
@@ -2396,6 +2399,11 @@
       connectionRole = null;
       gameSyncReady = false;
       stopResumeRetryLoop();
+      stopHandshakeRetry();
+      if (el.reconnectNowButton) {
+        el.reconnectNowButton.disabled = false;
+        el.reconnectNowButton.textContent = 'Reconnect now';
+      }
       pendingChallenge = null;
       incomingChallenge = null;
       updatePreGameControls();
@@ -4178,7 +4186,8 @@
         gameId: gameId,
         winner: winner,
         resultType: resultType,
-        message: safeText(message, 300),        fen: game.fen(),
+        message: safeText(message, 300),
+        fen: game.fen(),
         history: game.history(),
         currentPly: currentPly,
         timeControl: { minutes: selectedTimeControl.minutes, increment: selectedTimeControl.increment },
@@ -4244,7 +4253,7 @@
     el.gameOverMessage.textContent = message;
     el.moveCount.textContent = 'Game over';
     el.boardHint.textContent = 'That was a good game. Fancy another?';
-    el.rematchButton.disabled = false;
+    el.rematchButton.disabled = !(connection && connection.open);
     el.rematchStatus.textContent = '';
     bounceElement(el.gameOverCard);
     renderMoveList();
@@ -4544,6 +4553,7 @@
     el.viewBoardButton.hidden = true;
     el.showResultButton.hidden = true;
     el.abandonSavedGameButton.hidden = true;
+    el.reconnectNowButton.hidden = true;
     el.drawPrompt.hidden = true;
     el.rematchPrompt.hidden = true;
     el.rematchSetupPanel.hidden = true;
