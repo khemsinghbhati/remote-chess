@@ -3,7 +3,6 @@
   var codeElement = document.getElementById('freshRoomCode');
   var copyButton = document.getElementById('copyFreshRoomCodeButton');
   var roomLink = document.getElementById('openSelectedRoomButton');
-  var roomModeHelp = document.getElementById('roomModeHelp');
   var roomModePrivacyNote = document.getElementById('roomModePrivacyNote');
   var modeInputs = document.querySelectorAll('input[name="roomMode"]');
   var freshCode = '';
@@ -23,16 +22,10 @@
       roomLink.textContent = secure ? 'Open Secure room →' : 'Open Casual room →';
     }
 
-    if (roomModeHelp) {
-      roomModeHelp.textContent = secure ?
-        'Secure mode uses end-to-end encryption and Zero-Trace. Your player ID and game stay in memory only; reloading loses the unfinished game.' :
-        'Casual mode uses the familiar chess experience and saves your player code and unfinished game in this browser.';
-    }
-
     if (roomModePrivacyNote) {
       roomModePrivacyNote.textContent = secure ?
-        'Zero-Trace is on by default. No player ID or game state is saved in this browser.' :
-        'Share your generated player code with a friend to connect.';
+        'Compare safety codes with your friend before playing.' :
+        'Share your player code with a friend to connect.';
     }
 
     if (freshCard) freshCard.hidden = secure || !freshCode;
