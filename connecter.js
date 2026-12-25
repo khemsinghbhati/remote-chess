@@ -872,6 +872,10 @@
         stopHandshakeRetry();
         return;
       }
+      if (current.type === 'game-start') {
+        current.clockState = GameClock.snapshot();
+        current.clockCapturedAt = Date.now();
+      }
       sendPacket(current);
     }, 1000);
     return true;
