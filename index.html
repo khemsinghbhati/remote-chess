@@ -33,26 +33,25 @@
 
         <div class="join-card automatic-room-card">
           <p class="automatic-code-title">Choose your room type</p>
-          <fieldset class="room-mode-selector" aria-describedby="roomModeHelp">
+          <fieldset class="room-mode-selector">
             <legend class="visually-hidden">Choose Casual or Secure mode</legend>
             <div class="room-mode-options">
               <label class="room-mode-option">
                 <input type="radio" name="roomMode" value="casual" checked>
                 <span class="room-mode-option-copy">
                   <strong>Casual</strong>
-                  <span>Standard chess. Your player code and unfinished game can be saved in this browser.</span>
+                  <span>Standard chess. Saves your code and game in this browser.</span>
                 </span>
               </label>
               <label class="room-mode-option">
                 <input type="radio" name="roomMode" value="secure">
                 <span class="room-mode-option-copy">
                   <strong>Secure</strong>
-                  <span>End-to-end encryption with Zero-Trace. <strong>IMPORTANT: Do not reload this tab or close it while playing in Secure mode.</strong> Doing so loses the unfinished game.</span>
+                  <span>End-to-end encrypted, memory-only. <strong>Do not reload or close this tab while playing; your match will be lost.</strong></span>
                 </span>
               </label>
             </div>
           </fieldset>
-          <p class="automatic-code-copy" id="roomModeHelp">Casual mode saves your player code in this browser for future visits.</p>
           <div class="player-code-card fresh-room-code-card" id="freshRoomCodeCard" hidden aria-live="polite">
             <div>
               <span class="small-label">YOUR NEW PLAYER CODE</span>
