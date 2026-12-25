@@ -172,6 +172,8 @@
   let savedGameRestoreAttempted = false;
   let playerIdAllocationAttempts = 0;
   let gameResult = null;
+  let lastChatMovePly = 0;
+  let gameOverResultChatLogged = false;
   const GAME_SESSION_VERSION = 1;
   const MOVE_RETRY_INTERVAL_MS = 1200;
   const GAME_END_RETRY_INTERVAL_MS = 1000;
@@ -701,6 +703,39 @@
       el.chatLog.removeChild(el.chatLog.firstElementChild);
     }
     el.chatLog.scrollTop = el.chatLog.scrollHeight;
+  }
+
+  function recordCurrentMoveInChat() {
+    if (currentPly <= lastChatMovePly) return;
+    const history = game.history({ verbose: true });
+    const move = history[currentPly - 1];
+    if (!move) return;
+    const sender = move.color === sideCode(myColour) ? 'You' : (opponentId || 'Your friend');
+    addChatMessage('Remote Chess', sender + ' played ' + move.san + '.', 'system');
+    lastChatMovePly = currentPly;
+  }
+
+  function renderFinalMoveList() {
+    try {
+      renderMoveList();
+    } catch (error) {
+      console.error('Could not render the final move list:', error);
+    }
+  }
+
+  function renderGameOverCard(winner, message) {
+    el.gameLayout.classList.add('game-over');
+    if (el.gameOverIcon) {
+      el.gameOverIcon.textContent = winner === 'draw' ? '🤝' : (winner === myColour ? '🏆' : '♟');
+    }
+    el.gameOverTitle.textContent =
+      winner === 'draw' ? 'A friendly draw!' : (winner === myColour ? 'You did it!' : 'Good game!');
+    el.gameOverMessage.textContent = message;
+    el.moveCount.textContent = 'Game over';
+    el.boardHint.textContent = 'That was a good game. Fancy another?';
+    el.rematchButton.disabled = !(connection && connection.open);
+    el.rematchStatus.textContent = '';
+    presentGameOverCard();
   }
 
   function sendPacket(packet) {
@@ -1459,6 +1494,8 @@
     clearActiveGameSession();
     game = new Chess();
     currentPly = 0;
+    lastChatMovePly = 0;
+    gameOverResultChatLogged = false;
     gameStarted = false;
     gameOver = false;
     gameSyncReady = false;
@@ -2372,6 +2409,8 @@
       updatePreGameControls();
       game = new Chess();
       currentPly = 0;
+      lastChatMovePly = 0;
+      gameOverResultChatLogged = false;
       gameOver = false;
       gameStarted = false;
       gameSyncReady = false;
@@ -3148,15 +3187,25 @@
     lastMove = { from: move.from, to: move.to };
     selectedSquare = null;
     if (!terminal) SoundFX.playMove(move, game.in_check());
-    addChatMessage('Remote Chess', (opponentId || 'Your friend') + ' played ' + move.san + '.', 'system');
-    const receivedMoveGivesCheck = game.in_check();
-    if (board) setBoardPosition(game.fen(), !terminal && !receivedMoveGivesCheck);
-    updateHighlights();
+    recordCurrentMoveInChat();
 
-    // The receiving client must also end the game directly from the applied
-    // position, rather than relying on a secondary UI refresh to detect mate.
-    if (terminal) finishGame(terminal.winner, terminal.message, false, true, 'position-terminal');
-    else updateGameUi();
+    // The receiving client commits the move and result before asking the board
+    // renderer to animate or rebuild anything.
+    if (terminal) {
+      renderFinalMoveList();
+      finishGame(terminal.winner, terminal.message, false, true, 'position-terminal');
+      try {
+        if (board) setBoardPosition(game.fen(), false);
+        updateHighlights();
+      } catch (error) {
+        console.error('Could not render the received checkmate position:', error);
+      }
+    } else {
+      const receivedMoveGivesCheck = game.in_check();
+      if (board) setBoardPosition(game.fen(), !receivedMoveGivesCheck);
+      updateHighlights();
+      updateGameUi();
+    }
 
     if (!gameOver) {      const stored = persistGameSession();
       if (!stored) console.warn('Move was applied but local recovery storage is unavailable.');
@@ -4072,14 +4121,24 @@
     }, !terminal);
     const givesCheck = game.in_check();
     if (!terminal) SoundFX.playMove(move, givesCheck);
-    if (board) setBoardPosition(game.fen(), !fromDrag && !terminal && !givesCheck);
-    updateHighlights();
-    addChatMessage('Remote Chess', 'You played ' + move.san + '.', 'system');
+    recordCurrentMoveInChat();
 
-    // Do not depend on a later generic UI refresh to notice checkmate or draw.
-    // Finish synchronously on the same client that made the terminal move.
-    if (terminal) finishGame(terminal.winner, terminal.message, true, true);
-    else updateGameUi();
+    // Finalize a mating move before board animation/cleanup can interrupt the
+    // result UI. The completed position is then rendered beneath the popup.
+    if (terminal) {
+      renderFinalMoveList();
+      finishGame(terminal.winner, terminal.message, true, true);
+      try {
+        if (board) setBoardPosition(game.fen(), false);
+        updateHighlights();
+      } catch (error) {
+        console.error('Could not render the final checkmate position:', error);
+      }
+    } else {
+      if (board) setBoardPosition(game.fen(), !fromDrag && !givesCheck);
+      updateHighlights();
+      updateGameUi();
+    }
     return move;
   }
 
@@ -4267,11 +4326,18 @@
 
   function finishGame(winner, message, notifyPeer, preserveFinalMove, resultType) {
     if (gameOver) {
-      // A repeated terminal signal must never leave a clock running or a
-      // previously hidden result card hidden.
+      // A repeated terminal signal completes any final UI work that may have
+      // been interrupted after the clocks were frozen.
       GameClock.stop();
       GameClock.render();
-      presentGameOverCard();
+      recordCurrentMoveInChat();
+      renderFinalMoveList();
+      if (gameResult && !gameOverResultChatLogged) {
+        addChatMessage('Remote Chess', gameResult.message, 'system');
+        gameOverResultChatLogged = true;
+      }
+      if (gameResult) renderGameOverCard(gameResult.winner, gameResult.message);
+      else presentGameOverCard();
       return;
     }
     const terminalResult = getTerminalResult();
@@ -4304,6 +4370,17 @@
     gameResult = { winner: winner, message: safeText(message, 300), resultType: resultType };
     completedGameId = gameId || null;
     completedOpponentId = opponentId || null;
+    // Commit the visible result and terminal move before board cleanup. A
+    // rendering issue must not leave a completed game looking unfinished.
+    GameClock.stop();
+    GameClock.render();
+    recordCurrentMoveInChat();
+    renderFinalMoveList();
+    if (!gameOverResultChatLogged) {
+      addChatMessage('Remote Chess', message, 'system');
+      gameOverResultChatLogged = true;
+    }
+    renderGameOverCard(winner, message);
     // Keep this second stop as a defensive guard against any clock state
     // changes triggered while the terminal packet was being delivered.
     GameClock.stop();
@@ -4347,25 +4424,20 @@
     pendingRematchConfig = null;
     incomingRematchId = null;
     incomingRematchConfig = null;
-    el.gameLayout.classList.add('game-over');
-    el.gameOverCard.hidden = false;
-    el.boardGameOverlay.hidden = false;
     el.viewBoardButton.hidden = false;
     el.showResultButton.hidden = true;
     el.abandonSavedGameButton.hidden = true;
-    if (el.gameOverIcon) el.gameOverIcon.textContent = winner === 'draw' ? '🤝' : (winner === myColour ? '🏆' : '♟');
-    el.gameOverTitle.textContent = winner === 'draw' ? 'A friendly draw!' : (winner === myColour ? 'You did it!' : 'Good game!');
-    el.gameOverMessage.textContent = message;
-    el.moveCount.textContent = 'Game over';
-    el.boardHint.textContent = 'That was a good game. Fancy another?';
-    el.rematchButton.disabled = !(connection && connection.open);
-    el.rematchStatus.textContent = '';
     bounceElement(el.gameOverCard);
-    renderMoveList();
-    updateControlAvailability();
-    updateHighlights();
-    addChatMessage('Remote Chess', message, 'system');
-    presentGameOverCard();
+    try {
+      updateControlAvailability();
+    } catch (error) {
+      console.error('Could not update game controls after game over:', error);
+    }
+    try {
+      updateHighlights();
+    } catch (error) {
+      console.error('Could not update board highlights after game over:', error);
+    }
   }
 
   // A lone king can never mate, and a single bishop or knight cannot mate a
@@ -4633,6 +4705,8 @@
     cancelActiveBoardInteractions();
     game = new Chess();
     currentPly = 0;
+    lastChatMovePly = 0;
+    gameOverResultChatLogged = false;
     gameOver = false;
     gameStarted = false;
     gameSyncReady = false;
