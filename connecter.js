@@ -792,6 +792,7 @@
     console.error('Remote Chess security abort:', e2eeSecurityError);
     e2eeVerified = false;
     e2eePendingPackets = [];
+    matchPassphraseInMemory = '';
     const activeConnection = connection;
     if (e2eeSession) {
       try { e2eeSession.destroy(); } catch (error) {}
@@ -2758,6 +2759,7 @@
       }
       if (connection !== conn) return;
       const securityFailure = e2eeSecurityError;
+      if (securityFailure) matchPassphraseInMemory = '';
       resetE2EETransport(!!securityFailure);
       if (securityFailure) setE2eeBanner('error', 'Connection terminated: ' + securityFailure);
       else setE2eeBanner('idle', 'Disconnected — session keys wiped from memory.');
@@ -2811,8 +2813,12 @@
 
       if (!didOpen) {
         setConnectionStatus('The connection closed before the game could start. Check the player code and network, then try again.', 'error');
+      } else if (securityFailure) {
+        setConnectionStatus('Secure verification failed. Automatic reconnect is stopped. Re-enter the shared passphrase and verify the safety code carefully.', 'error');
+      } else if (playerId < opponentId) {
+        setConnectionStatus('Network interrupted. Reconnecting automatically…', 'ready');
       } else {
-        setConnectionStatus('Your friend disconnected. Return to the room and reconnect to play again.', 'error');
+        setConnectionStatus('Network interrupted. Your room is waiting for your friend to reconnect…', 'ready');
       }
       if (board && !gameOver) {
         el.boardHint.textContent = gameId ?
@@ -2821,7 +2827,7 @@
             'Connection lost — your position is saved. Reconnecting…') :
           'Connection lost — the board is paused.';
       }
-      if (gameId && gameStarted && !gameOver) scheduleAutomaticResume();
+      if (gameId && gameStarted && !gameOver && !securityFailure) scheduleAutomaticResume();
       else {
         stopResumeRetryLoop();
         if (gameOver) {
