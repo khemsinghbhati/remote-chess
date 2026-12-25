@@ -1955,20 +1955,7 @@
       position: game.fen(),
       orientation: myColour,
       showNotation: true,
-      pieceTheme: function (piece) {
-        const glyphs = {
-          wK: '♔', wQ: '♕', wR: '♖', wB: '♗', wN: '♘', wP: '♙',
-          bK: '♚', bQ: '♛', bR: '♜', bB: '♝', bN: '♞', bP: '♟'
-        };
-        const isBlack = piece.charAt(0) === 'b';
-        const glyph = glyphs[piece] || '♟';
-        const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">' +
-          '<text x="50" y="79" text-anchor="middle" font-family="DejaVu Sans, Segoe UI Symbol, Noto Sans Symbols 2, serif" ' +
-          'font-size="86" font-weight="700" fill="' + (isBlack ? '#17231c' : '#fffdf8') +
-          '" stroke="' + (isBlack ? '#fffdf8' : '#25382b') + '" stroke-width="2.2" paint-order="stroke">' +
-          glyph + '</text></svg>';
-        return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-      }
+      pieceTheme: 'img/chesspieces/wikipedia/{piece}.png'
     };
     board = Chessboard('myBoard', config);
 
@@ -2398,10 +2385,24 @@
         return value.toString(16).padStart(2, '0');
       }).join('');
     }
-    // PeerJS 1.5.5's published socket build reports protocol version 1.5.4.
-    // PeerServer currently ignores this query value, but match the client wire format.
-    const url = 'wss://0.peerjs.com:443/peerjs?key=peerjs&id=' +
-      encodeURIComponent(nativePeerId(playerId)) + '&token=' +
+    // Native WebRTC signaling follows the same configurable PeerServer host,
+    // port, path, and key as PeerJS DataConnections.
+    const customServer = window.REMOTE_CHESS_CONFIG && window.REMOTE_CHESS_CONFIG.peerServer;
+    let signalingBase = 'wss://0.peerjs.com:443/peerjs';
+    let signalingKey = 'peerjs';
+    if (customServer) {
+      try {
+        const options = getPeerServerOptions();
+        signalingBase = 'wss://' + options.host + ':' + options.port + options.path;
+        signalingKey = options.key;
+      } catch (error) {
+        console.error('Invalid custom PeerServer configuration:', error);
+        setConnectionStatus(error.message, 'error');
+        return;
+      }
+    }
+    const url = signalingBase + '?key=' + encodeURIComponent(signalingKey) +
+      '&id=' + encodeURIComponent(nativePeerId(playerId)) + '&token=' +
       encodeURIComponent(nativeSignalToken) + '&version=1.5.4';
 
     try { nativeSignalSocket = new WebSocket(url); } catch (error) {
@@ -5325,16 +5326,34 @@
   ];
 
   function getIceConfiguration() {
-    console.info('Remote Chess network mode: automatic LAN + multi-STUN + TURN route discovery.');
+    const runtimeConfig = window.REMOTE_CHESS_CONFIG || {};
+    const configuredIceServers = Array.isArray(runtimeConfig.iceServers) &&
+      runtimeConfig.iceServers.length ? runtimeConfig.iceServers : automaticIceServers.slice();
+    const policy = runtimeConfig.iceTransportPolicy === 'relay' ? 'relay' : 'all';
+    console.info('Remote Chess network mode:', runtimeConfig.iceServers ? 'configured ICE servers' : 'public STUN/TURN fallback');
     return {
-      mode: 'automatic-direct',
+      mode: runtimeConfig.iceServers ? 'configured' : 'automatic-direct',
       config: {
-        iceServers: automaticIceServers.slice(),
-        iceTransportPolicy: 'all',
+        iceServers: configuredIceServers,
+        iceTransportPolicy: policy,
         iceCandidatePoolSize: 4,
         sdpSemantics: 'unified-plan'
       }
     };
+  }
+
+  function getPeerServerOptions() {
+    const server = window.REMOTE_CHESS_CONFIG && window.REMOTE_CHESS_CONFIG.peerServer;
+    if (!server) return {};
+    const host = typeof server.host === 'string' ? server.host.trim() : '';
+    const path = typeof server.path === 'string' ? server.path.trim() : '/peerjs';
+    const port = Number(server.port);
+    const key = typeof server.key === 'string' && server.key.trim() ? server.key.trim() : 'peerjs';
+    if (!/^[A-Za-z0-9.-]{1,253}$/.test(host) || !Number.isInteger(port) ||
+        port < 1 || port > 65535 || !/^\/[A-Za-z0-9/_-]*$/.test(path)) {
+      throw new Error('Invalid custom PeerServer settings in remote-chess-config.js');
+    }
+    return { host: host, port: port, path: path, secure: true, key: key };
   }
 
   async function reportSelectedIceRoute(conn, attempt) {
@@ -5445,10 +5464,17 @@
     setConnectionStatus('Opening your room and preparing automatic network discovery…');
     const needsAutomaticPlayerId = !playerId || storageGet('remoteChessFreshRoomCode') === playerId;
     const requestedPlayerId = playerId || generateShortPlayerId();
-    peer = new Peer(requestedPlayerId, {
+    let peerServerOptions;
+    try {
+      peerServerOptions = getPeerServerOptions();
+    } catch (error) {
+      setConnectionStatus(error.message, 'error');
+      return;
+    }
+    peer = new Peer(requestedPlayerId, Object.assign({
       debug: 2,
       config: network.config
-    });
+    }, peerServerOptions));
 
     let initialPeerOpenHandled = false;
     peerStartupTimer = window.setTimeout(function () {
