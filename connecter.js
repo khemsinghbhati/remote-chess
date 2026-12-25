@@ -4201,6 +4201,7 @@
         'premove-target', 'selected-legal-target', 'selected-legal-capture',
         'square-hover-origin', 'square-hover-target', 'square-hover-capture'
       );
+      square.removeAttribute('data-check-highlight');
     });
 
     if (lastMove) {
@@ -4232,14 +4233,24 @@
     if (game.in_check()) {
       const rows = game.board();
       for (let row = 0; row < rows.length; row += 1) {
+        let checkedKingFound = false;
         for (let col = 0; col < rows[row].length; col += 1) {
           const piece = rows[row][col];
           if (piece && piece.type === 'k' && piece.color === game.turn()) {
             const squareName = 'abcdefgh'.charAt(col) + String(8 - row);
-            const kingSquare = el.myBoard.querySelector('.square-' + squareName);
-            if (kingSquare) kingSquare.classList.add('in-check');
+            // Prefer the square's coordinate class, with data-square as a
+            // fallback for board builds that expose coordinates as attributes.
+            const kingSquare = el.myBoard.querySelector('.square-' + squareName) ||
+              el.myBoard.querySelector('[data-square="' + squareName + '"]');
+            if (kingSquare) {
+              kingSquare.classList.add('in-check');
+              kingSquare.setAttribute('data-check-highlight', 'true');
+            }
+            checkedKingFound = true;
+            break;
           }
         }
+        if (checkedKingFound) break;
       }
     }
   }
