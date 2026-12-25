@@ -161,6 +161,7 @@
   let automaticReconnectTimer = null;
   let resumeRetryTimer = null;
   let handshakeRetryTimer = null;
+  let handshakeRetryPacket = null;
   let peerReconnectTimer = null;
   let peerReconnectAttempts = 0;
   let gameOverOverlayTimer = null;
@@ -823,6 +824,47 @@
     }
   }
 
+  function stopHandshakeRetry() {
+    if (handshakeRetryTimer !== null) {
+      window.clearInterval(handshakeRetryTimer);
+      handshakeRetryTimer = null;
+    }
+    handshakeRetryPacket = null;
+  }
+
+  function sendHandshakeWithRetry(packet) {
+    stopHandshakeRetry();
+    if (!sendPacket(packet)) return false;
+    handshakeRetryPacket = Object.assign({}, packet);
+    handshakeRetryTimer = window.setInterval(function () {
+      if (!connection || !connection.open || isRoomResetting) {
+        stopHandshakeRetry();
+        return;
+      }
+      const current = handshakeRetryPacket;
+      if (!current) {
+        stopHandshakeRetry();
+        return;
+      }
+      let waiting = false;
+      if (current.type === 'ready') {
+        waiting = !gameStarted && !gameOver && activeMatchToken === current.matchToken;
+      } else if (current.type === 'rematch-ready') {
+        waiting = !gameStarted && !gameOver && gameId === current.gameId &&
+          lastRematchId === current.requestId;
+      } else if (current.type === 'game-start') {
+        waiting = gameStarted && !gameOver && gameId === current.gameId &&
+          activeMatchToken === current.matchToken;
+      }
+      if (!waiting) {
+        stopHandshakeRetry();
+        return;
+      }
+      sendPacket(current);
+    }, 1000);
+    return true;
+  }
+
   function sendResumeSnapshot() {
     if (!connection || !connection.open || !gameId || !gameStarted || gameOver || gameSyncReady) return false;
     sendPacket({
@@ -1120,7 +1162,7 @@
       });
     }
     if (!gameStarted && !gameOver && lastRematchId) {
-      sendPacket({ type: 'rematch-ready', protocol: 4, gameId: gameId, requestId: lastRematchId });
+      sendHandshakeWithRetry({ type: 'rematch-ready', protocol: 4, gameId: gameId, requestId: lastRematchId });
     }
     gameSyncReady = true;
     stopResumeRetryLoop();
@@ -2460,7 +2502,7 @@
           updateTimeControlUi();
           setConnectedUi(true);
           pingAndBounce(el.youStrip);
-          if (!sendPacket({ type: 'ready', protocol: 4, matchToken: activeMatchToken })) {
+          if (!sendHandshakeWithRetry({ type: 'ready', protocol: 4, matchToken: activeMatchToken })) {
             failPendingConnection(connection, 'The game handshake could not be completed.');
             break;
           }
@@ -2495,40 +2537,56 @@
         }
         break;
 
-      case 'game-start':
-        if (connection && connection.open && readyReceived && !pendingChallenge &&
-            !incomingChallenge && packet.protocol === 4 && myColour === 'black' &&
-            !gameOver && !gameStarted && typeof packet.gameId === 'string' &&
-            (!gameId || packet.gameId === gameId) &&
-            packet.matchToken === activeMatchToken) {
-          const receivedControl = normalizeTimeControl(packet.timeControl);
-          const initialClock = packet.clockState;
-          if (!receivedControl || !/^[A-Za-z0-9_-]{8,140}$/.test(packet.gameId) ||
-              !initialClock || initialClock.activeColor !== 'w' ||
-              !GameClock.canApplyStateForControl(initialClock, receivedControl)) {
-            setConnectionStatus('The received game settings or clock state were invalid. Please reconnect.', 'error');
+      case 'game-start': {
+        if (connection && connection.open && !pendingChallenge && !incomingChallenge &&
+            packet.protocol === 4 && myColour === 'black' &&
+            !gameOver && typeof packet.gameId === 'string' &&
+            packet.matchToken === activeMatchToken && activeMatchToken) {
+          if (gameStarted && gameId === packet.gameId) {
+            sendPacket({ type: 'game-start-ack', protocol: 4, gameId: gameId, matchToken: activeMatchToken });
             break;
           }
-          const previousControl = selectedTimeControl;
-          GameClock.stop();
-          if (!GameClock.configure(receivedControl) || !GameClock.start(initialClock)) {
+          if (!gameStarted && (!gameId || packet.gameId === gameId)) {
+            const receivedControl = normalizeTimeControl(packet.timeControl);
+            const initialClock = packet.clockState;
+            if (!receivedControl || !/^[A-Za-z0-9_-]{8,140}$/.test(packet.gameId) ||
+                !initialClock || initialClock.activeColor !== 'w' ||
+                !GameClock.canApplyStateForControl(initialClock, receivedControl)) {
+              setConnectionStatus('The received game settings or clock state were invalid. Please reconnect.', 'error');
+              break;
+            }
+            const previousControl = selectedTimeControl;
             GameClock.stop();
-            GameClock.configure(previousControl);
-            setConnectionStatus('The received clock state could not be started. Please reconnect.', 'error');
-            break;
+            if (!GameClock.configure(receivedControl) || !GameClock.start(initialClock)) {
+              GameClock.stop();
+              GameClock.configure(previousControl);
+              setConnectionStatus('The received clock state could not be started. Please reconnect.', 'error');
+              break;
+            }
+            stopHandshakeRetry();
+            readyReceived = true;
+            gameId = packet.gameId;
+            selectedTimeControl = receivedControl;
+            updateTimeControlUi();
+            gameStarted = true;
+            gameSyncReady = true;
+            updatePreGameControls();
+            gameResult = null;
+            addChatMessage('Remote Chess', 'The clocks are running. Good luck!', 'system');
+            updateGameUi();
+            persistGameSession();
+            startSessionPersistence();
+            sendPacket({ type: 'game-start-ack', protocol: 4, gameId: gameId, matchToken: activeMatchToken });
           }
-          // Commit the new match identity only after the clock has passed validation.
-          gameId = packet.gameId;
-          selectedTimeControl = receivedControl;
-          updateTimeControlUi();
-          gameStarted = true;
-          gameSyncReady = true;
-          updatePreGameControls();
-          gameResult = null;
-          addChatMessage('Remote Chess', 'The clocks are running. Good luck!', 'system');
-          updateGameUi();
-          persistGameSession();
-          startSessionPersistence();
+        }
+        break;
+      }
+
+      case 'game-start-ack':
+        if (connection && connection.open && myColour === 'white' &&
+            packet.protocol === 4 && packet.gameId === gameId &&
+            packet.matchToken === activeMatchToken) {
+          stopHandshakeRetry();
         }
         break;
 
@@ -4134,6 +4192,7 @@
   function startAuthoritativeGame() {
     if (myColour !== 'white' || gameOver || gameStarted || !activeMatchToken ||
         !readyReceived || !connection || !connection.open) return;
+    stopHandshakeRetry();
     gameId = gameId || makeRequestId('game');
     gameStarted = true;
     updatePreGameControls();
@@ -4154,7 +4213,7 @@
     };
     // Save the session before the first game-start packet leaves this browser.
     persistGameSession();
-    if (!sendPacket(packet)) {
+    if (!sendHandshakeWithRetry(packet)) {
       gameStarted = false;
       gameSyncReady = false;
       GameClock.stop();
@@ -4405,7 +4464,7 @@
     addChatMessage('Remote Chess', 'The rematch is ready. Good luck!', 'system');
     updateHighlights();
     updateGameUi();
-    if (!sendPacket({ type: 'rematch-ready', protocol: 4, gameId: gameId, requestId: requestId })) {
+    if (!sendHandshakeWithRetry({ type: 'rematch-ready', protocol: 4, gameId: gameId, requestId: requestId })) {
       el.boardHint.textContent = 'The rematch could not be announced. Reconnect to continue.';
       showToast('Could not start the rematch.', 'error');
     }
