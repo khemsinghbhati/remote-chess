@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_run:
+    workflows: ["Security branch validation and GitHub Pages preview"]
+    types: [completed]
+    branches: [Security]
   workflow_dispatch:
 
 concurrency:
@@ -27,7 +31,7 @@ jobs:
 
   deploy:
     name: Publish production and Security preview
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     needs: validate
     environment:
       name: github-pages
