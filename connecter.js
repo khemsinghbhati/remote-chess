@@ -121,6 +121,8 @@
     sendRematchButton: document.getElementById('sendRematchButton'),
     cancelRematchSetupButton: document.getElementById('cancelRematchSetupButton'),
     gameOverCard: document.getElementById('gameOverCard'),
+    gameOverIcon: document.querySelector('#gameOverCard .game-over-icon'),
+    reconnectNowButton: document.getElementById('reconnectNowButton'),
     gameOverTitle: document.getElementById('gameOverTitle'),
     gameOverMessage: document.getElementById('gameOverMessage'),
     viewBoardButton: document.getElementById('viewBoardButton'),
@@ -158,6 +160,12 @@
   let sessionPersistenceTimer = null;
   let automaticReconnectTimer = null;
   let resumeRetryTimer = null;
+  let handshakeRetryTimer = null;
+  let peerReconnectTimer = null;
+  let peerReconnectAttempts = 0;
+  let gameOverOverlayTimer = null;
+  let clockAwaitingReconciliation = false;
+  let savedGameRestoreAttempted = false;
   let playerIdAllocationAttempts = 0;
   let gameResult = null;
   const GAME_SESSION_VERSION = 1;
@@ -196,6 +204,7 @@
   let gameStarted = false;
   let readyReceived = false;
   let hoveredSquare = null;
+  const explicitFeedbackAt = new WeakMap();
   const markedSquares = new Set();
   const boardArrows = new Map();
   let annotationSvg = null;
@@ -400,6 +409,7 @@
 
   function bounceElement(element) {
     if (!element) return;
+    explicitFeedbackAt.set(element, Date.now());
     element.classList.remove('action-bounce');
     // Restart the keyframe even when the same control is triggered repeatedly.
     void element.offsetWidth;
@@ -1494,6 +1504,9 @@
     });
     document.addEventListener('keydown', function (event) {
       if (event.key !== 'Escape') return;
+      const hadActiveInteraction = !!(selectedSquare || pendingPremove || activeBoardPointer ||
+        activeBoardTouch || rightPointerGesture);
+      if (!hadActiveInteraction) return;
       cancelActiveBoardInteractions();
       selectedSquare = null;
       pendingPremove = null;
@@ -3198,7 +3211,7 @@
       }
       if (piece && piece.color === sideCode(myColour)) {
         if (isPlayersTurn() && game.moves({ square: square }).length === 0) {
-          showToast('That piece has no legal move in this position.');
+          if (!showCheckResolutionFeedback()) showToast('That piece has no legal move in this position.');
           return;
         }
         selectSquare(square);
@@ -3219,7 +3232,6 @@
     const result = submitBoardMove(selectedSquare, square, false);
     if (result) {
       clearSelection();
-      if (board) setBoardPosition(game.fen());
       updateHighlights();
     } else if (!piece) {
       clearSelection();
@@ -3427,13 +3439,13 @@
       // Always render the authoritative Chess.js position. This also cleans
       // up invalid moves (including moves that fail to answer check) and
       // queued premoves, without relying on Chessboard.js drag callbacks.
-      if (board) setBoardPosition(game.fen());
+      if (board) setBoardPosition(game.fen(), false);
       updateHighlights();
       return;
     }
 
     cleanupMousePieceDrag(gesture);
-    if (distance < BOARD_DRAG_THRESHOLD && destination === gesture.square) {
+    if (distance < BOARD_DRAG_THRESHOLD) {
       processSquareTap(gesture.square);
     }
   }
@@ -3548,16 +3560,15 @@
     cleanupTouchPieceDrag(touchGesture);
     clearHoverHighlights();
     renderBoardAnnotations();
-    document.querySelectorAll('body > .touch-drag-ghost, body > .piece-417db').forEach(function (node) {
+    document.querySelectorAll('body > .touch-drag-ghost').forEach(function (node) {
       node.remove();
     });
-    suppressBoardClickUntil = Date.now() + 700;
   }
 
-  function setBoardPosition(fen) {
+  function setBoardPosition(fen, animate) {
     cancelActiveBoardInteractions();
     if (!board) return;
-    board.position(fen);
+    board.position(fen, animate !== false);
     window.requestAnimationFrame(function () {
       renderBoardAnnotations();
       updateHighlights();
@@ -3677,14 +3688,13 @@
         selectedSquare = null;
       }
 
-      setBoardPosition(game.fen());
+      setBoardPosition(game.fen(), false);
       updateHighlights();
       return;
     }
 
     // A short touch remains the original tap-select / tap-destination gesture.
-    const endSquare = getSquareFromPoint(touch.clientX, touch.clientY);
-    if (distance < BOARD_DRAG_THRESHOLD && endSquare === gesture.square &&
+    if (distance < BOARD_DRAG_THRESHOLD &&
         gesture.revision === interactionRevision && isBoardInteractive()) {
       processSquareTap(gesture.square);
     }
@@ -3700,12 +3710,39 @@
   }
 
 
+  function showCheckResolutionFeedback() {
+    if (!game.in_check()) return false;
+    el.boardHint.textContent = 'You are in check. Choose a legal move that gets your king out of check.';
+    showToast('That move does not resolve check. Move your king to safety, block the check, or capture the checking piece.', 'error');
+    const rows = game.board();
+    let kingSquare = null;
+    for (let row = 0; row < rows.length && !kingSquare; row += 1) {
+      for (let col = 0; col < rows[row].length; col += 1) {
+        const piece = rows[row][col];
+        if (piece && piece.type === 'k' && piece.color === game.turn()) {
+          kingSquare = 'abcdefgh'.charAt(col) + String(8 - row);
+          break;
+        }
+      }
+    }
+    const kingElement = kingSquare && el.myBoard.querySelector('.square-' + kingSquare);
+    if (kingElement) {
+      kingElement.classList.remove('check-attempt-pulse');
+      void kingElement.offsetWidth;
+      kingElement.classList.add('check-attempt-pulse');
+      window.setTimeout(function () {
+        kingElement.classList.remove('check-attempt-pulse');
+      }, 900);
+    }
+    return true;
+  }
+
   function selectSquare(square) {
     if (!square || !isBoardInteractive()) return;
     if (isPlayersTurn() && game.moves({ square: square }).length === 0) {
       selectedSquare = null;
       updateHighlights();
-      showToast('That piece has no legal move in this position.');
+      if (!showCheckResolutionFeedback()) showToast('That piece has no legal move in this position.');
       return;
     }
     selectedSquare = square;
@@ -3722,7 +3759,10 @@
     GameClock.tick();
     if (gameOver || !gameStarted) return null;
     const move = game.move({ from: from, to: to, promotion: promotionChoice });
-    if (!move) return null;
+    if (!move) {
+      showCheckResolutionFeedback();
+      return null;
+    }
     const clockState = GameClock.completeMove(move.color);
     if (GameClock.isEnabled() && !clockState) {
       game.undo();
@@ -3757,7 +3797,8 @@
       clockState: clockState
     }, !terminal);
     if (!terminal) SoundFX.playMove(move, game.in_check());
-    if (!fromDrag && board) setBoardPosition(game.fen());
+    if (terminal && board) setBoardPosition(game.fen(), false);
+    else if (!fromDrag && board) setBoardPosition(game.fen());
     updateHighlights();
     addChatMessage('Remote Chess', 'You played ' + move.san + '.', 'system');
 
@@ -3773,7 +3814,8 @@
     squares.forEach(function (square) {
       square.classList.remove(
         'selected-square', 'last-move', 'in-check', 'premove-source',
-        'premove-target', 'square-hover-origin', 'square-hover-target', 'square-hover-capture'
+        'premove-target', 'selected-legal-target', 'selected-legal-capture',
+        'square-hover-origin', 'square-hover-target', 'square-hover-capture'
       );
     });
 
@@ -3790,7 +3832,7 @@
         game.moves({ square: selectedSquare, verbose: true }).forEach(function (move) {
           const target = el.myBoard.querySelector('.square-' + move.to);
           if (target) target.classList.add(
-            move.captured ? 'square-hover-capture' : 'square-hover-target'
+            move.captured ? 'selected-legal-capture' : 'selected-legal-target'
           );
         });
       }
@@ -4462,6 +4504,8 @@
     const actionButton = event.target && typeof event.target.closest === 'function' ?
       event.target.closest('.action-feedback') : null;
     if (!actionButton || actionButton.disabled) return;
+    const bouncedAt = explicitFeedbackAt.get(actionButton) || 0;
+    if (Date.now() - bouncedAt < 120) return;
     pingAndBounce(actionButton);
   });
 
