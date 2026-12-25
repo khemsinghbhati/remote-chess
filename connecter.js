@@ -206,6 +206,7 @@
   let readyReceived = false;
   let hoveredSquare = null;
   const explicitFeedbackAt = new WeakMap();
+  let activeFeedbackClickButton = null;
   const markedSquares = new Set();
   const boardArrows = new Map();
   let annotationSvg = null;
@@ -410,7 +411,11 @@
 
   function bounceElement(element) {
     if (!element) return;
-    explicitFeedbackAt.set(element, Date.now());
+    const feedbackTime = Date.now();
+    explicitFeedbackAt.set(element, feedbackTime);
+    if (activeFeedbackClickButton) {
+      explicitFeedbackAt.set(activeFeedbackClickButton, feedbackTime);
+    }
     element.classList.remove('action-bounce');
     // Restart the keyframe even when the same control is triggered repeatedly.
     void element.offsetWidth;
@@ -4729,12 +4734,21 @@
   el.declineChallengeButton.addEventListener('click', declineIncomingChallenge);
 
   document.addEventListener('click', function (event) {
+    activeFeedbackClickButton = event.target && typeof event.target.closest === 'function' ?
+      event.target.closest('.action-feedback') : null;
+  }, true);
+
+  document.addEventListener('click', function (event) {
     const actionButton = event.target && typeof event.target.closest === 'function' ?
       event.target.closest('.action-feedback') : null;
     if (!actionButton || actionButton.disabled) return;
     const bouncedAt = explicitFeedbackAt.get(actionButton) || 0;
-    if (Date.now() - bouncedAt < 120) return;
+    if (Date.now() - bouncedAt < 120) {
+      activeFeedbackClickButton = null;
+      return;
+    }
     pingAndBounce(actionButton);
+    activeFeedbackClickButton = null;
   });
 
   el.chatForm.addEventListener('submit', function (event) {
