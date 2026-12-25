@@ -1210,17 +1210,23 @@
     drawOfferSent = false;
     incomingDrawOffer = false;
     el.drawPrompt.hidden = true;
-    setBoardPosition(game.fen(), !validated.isTerminal && !game.in_check());
-    updateHighlights();
     const detectedTerminal = getTerminalResult();
-    updateGameUi();
 
     if (validated.isTerminal) {
       const winner = validated.result.winner;
       const message = getLocalResultMessage(winner, detectedTerminal, validated.result.resultType);
       finishGame(winner, message, false, true, validated.result.resultType || 'external');
+      try {
+        if (board) setBoardPosition(game.fen(), false);
+        updateHighlights();
+      } catch (error) {
+        console.error('Could not render the restored terminal position:', error);
+      }
       return 'terminal';
     }
+    setBoardPosition(game.fen(), !game.in_check());
+    updateHighlights();
+    updateGameUi();
     if (detectedTerminal) {
       // A valid active snapshot should not end in a terminal board; request
       // authoritative final-state data rather than silently ending locally.
@@ -2816,7 +2822,8 @@
         if (gameOver) {
           GameClock.stop();
           GameClock.render();
-          presentGameOverCard();
+          if (gameResult) finishGame(gameResult.winner, gameResult.message, false, true, gameResult.resultType);
+          else presentGameOverCard();
           if (gameResult && gameResult.winner === packet.winner &&
               packet.currentPly === currentPly && packet.fen === game.fen() &&
               Array.isArray(packet.history) && packet.history.length === currentPly) {
@@ -2858,10 +2865,14 @@
           lastMove = last ? { from: last.from, to: last.to } : null;
           selectedSquare = null;
           pendingPremove = null;
-          if (board) setBoardPosition(game.fen(), false);
-          updateHighlights();
           applyFinalClockPacket(packet);
           finishGame(packet.winner, terminal.message, false, true, 'position-terminal');
+          try {
+            if (board) setBoardPosition(game.fen(), false);
+            updateHighlights();
+          } catch (error) {
+            console.error('Could not render the terminal game-end position:', error);
+          }
           sendPacket({
             type: 'game-end-ack',
             gameId: gameId,
@@ -2924,11 +2935,15 @@
             lastMove = last ? { from: last.from, to: last.to } : null;
             selectedSquare = null;
             pendingPremove = null;
-            if (board) setBoardPosition(game.fen(), false);
-            updateHighlights();
             applyFinalClockPacket(packet);
             finishGame(packet.winner, getLocalResultMessage(packet.winner, terminal, packet.resultType), false, true,
               terminal ? 'position-terminal' : 'external');
+            try {
+              if (board) setBoardPosition(game.fen(), false);
+              updateHighlights();
+            } catch (error) {
+              console.error('Could not render the recovered terminal position:', error);
+            }
           } else {
             sendPacket({ type: 'sync-request', gameId: gameId });
           }
