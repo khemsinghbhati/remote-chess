@@ -77,9 +77,8 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
           preCommands: |
-            if ! wrangler pages project list --json | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{try{const p=JSON.parse(s);process.exit(Array.isArray(p)&&p.some(x=>x.name==="remote-chess-security")?0:1)}catch(e){process.exit(1)}})'; then
-              wrangler pages project create remote-chess-security --production-branch main
-            fi
+            # An existing project returns an error from create; ignore that and let deploy reuse it.
+            wrangler pages project create remote-chess-security --production-branch main || true
           command: pages deploy dist --project-name=remote-chess-security --branch=security
 
       - name: Publish preview URL
