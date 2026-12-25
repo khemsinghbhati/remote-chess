@@ -6,9 +6,6 @@
   <meta name="theme-color" content="#f8f5ed">
   <meta name="description" content="A cozy little place to play chess with a friend.">
   <title>Remote Chess — A little game, a little joy</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="landing-page">
@@ -21,7 +18,10 @@
         <span class="brand-mark" aria-hidden="true">♞</span>
         <span>remote<span class="brand-soft">chess</span></span>
       </a>
-      <a class="text-link" href="help.html">Need a little help? <span aria-hidden="true">↗</span></a>
+      <div class="header-actions">
+        <a class="text-link" href="help.html">Need a little help? <span aria-hidden="true">↗</span></a>
+        <button class="button button-quiet button-small theme-toggle" type="button" data-theme-toggle aria-pressed="false">☾ Dark mode</button>
+      </div>
     </header>
 
     <section class="hero">
@@ -75,35 +75,7 @@
     </footer>
   </main>
 
-  <script>
-    (function () {
-      var card = document.getElementById('freshRoomCodeCard');
-      var codeElement = document.getElementById('freshRoomCode');
-      var copyButton = document.getElementById('copyFreshRoomCodeButton');
-      var freshCode = '';
-
-      try {
-        freshCode = window.localStorage.getItem('remoteChessFreshRoomCode') || '';
-      } catch (error) {
-        return;
-      }
-
-      if (!/^[A-Za-z0-9]{1,12}$/.test(freshCode)) return;
-      codeElement.textContent = freshCode;
-      card.hidden = false;
-
-      copyButton.addEventListener('click', function () {
-        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-          navigator.clipboard.writeText(freshCode).then(function () {
-            copyButton.textContent = 'Copied';
-          }).catch(function () {
-            copyButton.textContent = 'Select the code above';
-          });
-        } else {
-          copyButton.textContent = 'Select the code above';
-        }
-      });
-    }());
-  </script>
-</body>
+  <script src="theme.js"></script>
+  <script src="landing.js"></script>
+/body>
 </html>
