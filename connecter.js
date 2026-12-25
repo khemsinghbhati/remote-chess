@@ -1151,6 +1151,7 @@
         gameId: gameId,
         reason: 'game-ended',
         winner: gameResult ? gameResult.winner : 'draw',
+        resultType: gameResult ? gameResult.resultType : 'external',
         message: gameResult ? gameResult.message : 'This game has already ended.',
         fen: game.fen(),
         history: game.history(),
@@ -1171,6 +1172,12 @@
       showGameView();
       updateHighlights();
       updateGameUi();
+      if (restored.isTerminal) {
+        finishGame(restored.result.winner,
+          getLocalResultMessage(restored.result.winner, restored.terminalResult, restored.result.resultType),
+          false, true, restored.result.resultType || 'external');
+        return;
+      }
       if (gameOver) return;
       persistGameSession();
     } else if (packet.gameId !== gameId || senderColour === myColour) {
@@ -1186,6 +1193,12 @@
       }
       if (isResponse && status === 'local-newer') {
         sendPacket({ type: 'state', gameId: gameId, snapshot: createGameSnapshot() });
+      }
+      if (status === 'terminal' || gameOver) {
+        gameSyncReady = true;
+        stopResumeRetryLoop();
+        updateControlAvailability();
+        return;
       }
     }
 
@@ -1234,6 +1247,12 @@
     el.connectButton.disabled = false;
     updateHighlights();
     updateGameUi();
+    if (restored.isTerminal) {
+      finishGame(restored.result.winner,
+        getLocalResultMessage(restored.result.winner, restored.terminalResult, restored.result.resultType),
+        false, true, restored.result.resultType || 'external');
+      return true;
+    }
     if (gameOver || !gameStarted) {
       stopSessionPersistence();
       stopMoveRetryLoop();
@@ -1246,13 +1265,17 @@
       el.reconnectNowButton.hidden = false;
       el.reconnectNowButton.disabled = false;
       setConnectionStatus('Your saved game is restored. Waiting for your friend to reconnect…', 'ready');
-      el.boardHint.textContent = 'Waiting for your friend to reconnect. You can leave this saved game at any time.';
+      el.boardHint.textContent = clockAwaitingReconciliation ?
+        'Your clock expired while offline. The game is paused until your friend reconnects and the moves are reconciled.' :
+        'Waiting for your friend to reconnect. You can leave this saved game at any time.';
     } else {
       setConnectionStatus(
         'Your saved position is restored. Reconnecting with ' + opponentId + '…',
         'ready'
       );
-      el.boardHint.textContent = 'Your saved game is safe. Reconnecting to continue…';
+      el.boardHint.textContent = clockAwaitingReconciliation ?
+        'Your clock expired while offline. It is paused until the other board confirms the final position.' :
+        'Your saved game is safe. Reconnecting to continue…';
     }
     startSessionPersistence();
     startMoveRetryLoop();
@@ -2245,6 +2268,7 @@
           gameId: gameId,
           reason: 'game-ended',
           winner: gameResult.winner,
+          resultType: gameResult.resultType || 'external',
           message: gameResult.message,
           fen: game.fen(),
           history: game.history(),
@@ -2759,7 +2783,7 @@
             if (board) setBoardPosition(game.fen(), false);
             updateHighlights();
             applyFinalClockPacket(packet);
-            finishGame(packet.winner, getLocalResultMessage(packet.winner, terminal), false, true,
+            finishGame(packet.winner, getLocalResultMessage(packet.winner, terminal, packet.resultType), false, true,
               terminal ? 'position-terminal' : 'external');
           } else {
             sendPacket({ type: 'sync-request', gameId: gameId });
@@ -2895,6 +2919,7 @@
             gameId: gameId,
             reason: 'game-ended',
             winner: gameResult.winner,
+            resultType: gameResult.resultType || 'external',
             message: gameResult.message,
             fen: game.fen(),
             history: game.history(),
@@ -2992,6 +3017,7 @@
       if (clockValid) {
         if (terminal) GameClock.applyFrozenState(remoteClock);
         else GameClock.applyRemoteState(remoteClock);
+        clockAwaitingReconciliation = false;
       } else {
         GameClock.stop();
       }
