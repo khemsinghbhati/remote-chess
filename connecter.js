@@ -3615,7 +3615,7 @@
       // Always render the authoritative Chess.js position. This also cleans
       // up invalid moves (including moves that fail to answer check) and
       // queued premoves, without relying on Chessboard.js drag callbacks.
-      if (board) setBoardPosition(game.fen(), false);
+      if (board && !gameOver) setBoardPosition(game.fen(), false);
       updateHighlights();
       return;
     }
@@ -3864,7 +3864,7 @@
         selectedSquare = null;
       }
 
-      setBoardPosition(game.fen(), false);
+      if (!gameOver) setBoardPosition(game.fen(), false);
       updateHighlights();
       return;
     }
