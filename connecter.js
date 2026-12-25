@@ -3626,9 +3626,8 @@
       } else {
         selectedSquare = null;
       }
-      // Always render the authoritative Chess.js position. This also cleans
-      // up invalid moves (including moves that fail to answer check) and
-      // queued premoves, without relying on Chessboard.js drag callbacks.
+      // Accepted moves update the board in playMove(); failed drops and
+      // premoves leave its position unchanged, so only refresh the overlays.
       updateHighlights();
       return;
     }
