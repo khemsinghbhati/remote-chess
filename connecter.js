@@ -1133,7 +1133,7 @@
     drawOfferSent = false;
     incomingDrawOffer = false;
     el.drawPrompt.hidden = true;
-    setBoardPosition(game.fen(), validated.isTerminal ? false : true);
+    setBoardPosition(game.fen(), !validated.isTerminal && !game.in_check());
     updateHighlights();
     const detectedTerminal = getTerminalResult();
     updateGameUi();
@@ -3063,7 +3063,8 @@
     selectedSquare = null;
     if (!terminal) SoundFX.playMove(move, game.in_check());
     addChatMessage('Remote Chess', (opponentId || 'Your friend') + ' played ' + move.san + '.', 'system');
-    if (board) setBoardPosition(game.fen(), terminal ? false : true);
+    const receivedMoveGivesCheck = game.in_check();
+    if (board) setBoardPosition(game.fen(), !terminal && !receivedMoveGivesCheck);
     updateHighlights();
 
     // The receiving client must also end the game directly from the applied
@@ -3628,7 +3629,6 @@
       // Always render the authoritative Chess.js position. This also cleans
       // up invalid moves (including moves that fail to answer check) and
       // queued premoves, without relying on Chessboard.js drag callbacks.
-      if (board && !gameOver) setBoardPosition(game.fen(), false);
       updateHighlights();
       return;
     }
@@ -3877,7 +3877,6 @@
         selectedSquare = null;
       }
 
-      if (!gameOver) setBoardPosition(game.fen(), false);
       updateHighlights();
       return;
     }
@@ -3985,9 +3984,9 @@
       ply: currentPly,
       clockState: clockState
     }, !terminal);
-    if (!terminal) SoundFX.playMove(move, game.in_check());
-    if (terminal && board) setBoardPosition(game.fen(), false);
-    else if (!fromDrag && board) setBoardPosition(game.fen());
+    const givesCheck = game.in_check();
+    if (!terminal) SoundFX.playMove(move, givesCheck);
+    if (board) setBoardPosition(game.fen(), !fromDrag && !terminal && !givesCheck);
     updateHighlights();
     addChatMessage('Remote Chess', 'You played ' + move.san + '.', 'system');
 
