@@ -6,9 +6,6 @@
   <meta name="theme-color" content="#f8f5ed">
   <meta name="description" content="Play a friendly game of chess online with Remote Chess.">
   <title>Remote Chess — Your chess room</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.css"
         crossorigin="anonymous">
   <link rel="stylesheet" href="style.css">
@@ -33,6 +30,7 @@
       <div class="header-actions">
         <span class="connection-pill" id="connectionPill"><i></i><span id="connectionPillText">Connecting…</span></span>
         <a class="text-link" href="help.html">Help</a>
+        <button class="button button-quiet button-small theme-toggle" type="button" data-theme-toggle aria-pressed="false">☾ Dark mode</button>
         <button class="button button-danger-quiet button-small action-feedback" id="resetRoomButton" type="button"
                 title="Disconnect, generate a new player code, and return home"
                 aria-label="Reset connection, generate a new player code, and return home">↻ Reset room</button>
@@ -281,6 +279,8 @@
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="theme.js"></script>
+  <script src="e2ee.js"></script>
   <script src="connecter.js"></script>
 </body>
 </html>
