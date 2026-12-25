@@ -1,0 +1,45 @@
+name: Security branch validation and GitHub Pages preview
+
+on:
+  push:
+    branches: [Security]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate Security branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out Security branch
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check connecter.js
+          node --check e2ee.js
+          node --check theme.js
+          node --check landing.js
+          node --check tests/e2ee-smoke-test.cjs
+
+      - name: Test E2EE key exchange and packet protection
+        run: node tests/e2ee-smoke-test.cjs
+
+      - name: Check that static pages do not load remote scripts or styles
+        run: |
+          if grep -Ein '(src|href)="https?://' index.html connect.html help.html; then
+            echo "Unexpected external script or stylesheet URL found."
+            exit 1
+          fi
+
+      - name: Mark Security source ready for GitHub Pages
+        run: |
+          echo "### Security branch validation passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "The main-branch deployment workflow will publish this validated Security snapshot under /security/." >> "$GITHUB_STEP_SUMMARY"
