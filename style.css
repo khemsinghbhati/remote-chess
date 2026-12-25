@@ -693,3 +693,186 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   outline: 3px solid rgba(125, 55, 68, .95);
   outline-offset: -4px;
 }
+
+
+/* Accessible light/dark themes */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #e5eee8;
+  --muted: #aab7ae;
+  --cream: #111a16;
+  --paper: #1b2721;
+  --line: #34443b;
+  --sage: #2c4034;
+  --sage-deep: #a7cbb0;
+  --green: #72aa83;
+  --green-dark: #94c5a0;
+  --rose: #48343b;
+  --rose-deep: #e3a0ad;
+  --butter: #49412b;
+  --lilac: #3b344b;
+  --shadow: 0 18px 55px rgba(0, 0, 0, .28);
+  --soft-shadow: 0 8px 25px rgba(0, 0, 0, .22);
+}
+:root[data-theme="dark"] body,
+:root[data-theme="dark"] .landing-page,
+:root[data-theme="dark"] .app-page {
+  color: var(--ink);
+  background: radial-gradient(circle at 8% 4%, rgba(69, 104, 78, .16), transparent 27rem),
+              radial-gradient(circle at 100% 90%, rgba(117, 66, 83, .13), transparent 25rem),
+              var(--cream);
+}
+:root[data-theme="dark"] .join-card,
+:root[data-theme="dark"] .card,
+:root[data-theme="dark"] .connection-pill,
+:root[data-theme="dark"] .board-overlay-panel {
+  color: var(--ink);
+  background: var(--paper);
+  border-color: var(--line);
+}
+:root[data-theme="dark"] .hero-description,
+:root[data-theme="dark"] .automatic-code-copy,
+:root[data-theme="dark"] .fresh-room-code-help,
+:root[data-theme="dark"] .join-card label,
+:root[data-theme="dark"] .connect-form label,
+:root[data-theme="dark"] .colour-choice label,
+:root[data-theme="dark"] .card-heading h2,
+:root[data-theme="dark"] .moves-heading h2,
+:root[data-theme="dark"] .help-item p,
+:root[data-theme="dark"] .game-over-card p {
+  color: var(--muted);
+}
+:root[data-theme="dark"] .app-header,
+:root[data-theme="dark"] .player-code-card,
+:root[data-theme="dark"] .time-setup-card,
+:root[data-theme="dark"] .prompt-card,
+:root[data-theme="dark"] .rematch-setup-panel,
+:root[data-theme="dark"] .custom-time-fields,
+:root[data-theme="dark"] .chat-log,
+:root[data-theme="dark"] .move-list {
+  border-color: var(--line);
+  background: #202d26;
+}
+:root[data-theme="dark"] .time-setup-card {
+  background: linear-gradient(135deg, #202f26, #2b2924);
+}
+:root[data-theme="dark"] .prompt-card p,
+:root[data-theme="dark"] .time-setup-footer span,
+:root[data-theme="dark"] .move-number,
+:root[data-theme="dark"] .move-total,
+:root[data-theme="dark"] .board-foot,
+:root[data-theme="dark"] .hero-footnote,
+:root[data-theme="dark"] .landing-footer,
+:root[data-theme="dark"] .app-footer {
+  color: var(--muted);
+}
+:root[data-theme="dark"] .input-row input,
+:root[data-theme="dark"] .chat-form input,
+:root[data-theme="dark"] .colour-select,
+:root[data-theme="dark"] .custom-time-fields input {
+  color: var(--ink);
+  background: #121b16;
+  border-color: #405247;
+}
+:root[data-theme="dark"] .input-row input::placeholder,
+:root[data-theme="dark"] .chat-form input::placeholder {
+  color: #819087;
+}
+:root[data-theme="dark"] .button-quiet {
+  color: #d1ddd5;
+  background: #303e36;
+}
+:root[data-theme="dark"] .button-quiet:hover:not(:disabled) { background: #3a4b41; }
+:root[data-theme="dark"] .button-soft {
+  color: #d4e8d8;
+  background: #31483a;
+}
+:root[data-theme="dark"] .button-soft:hover:not(:disabled) { background: #3b5745; }
+:root[data-theme="dark"] .button-danger-quiet {
+  color: #f1b4bd;
+  background: #492e34;
+}
+:root[data-theme="dark"] .button-danger-quiet:hover:not(:disabled) { background: #5b373f; }
+:root[data-theme="dark"] .preset-button {
+  color: #c5d2ca;
+  border-color: #405247;
+  background: #1a251f;
+}
+:root[data-theme="dark"] .preset-button.active {
+  color: #d9f0df;
+  border-color: #668c70;
+  background: #304a38;
+}
+:root[data-theme="dark"] .chess-clock {
+  color: #cfdbd2;
+  border-color: #405247;
+  background: #27342d;
+}
+:root[data-theme="dark"] .chess-clock.active-turn {
+  color: #d9f2df;
+  border-color: #6d9d79;
+  background: #2c4935;
+}
+:root[data-theme="dark"] .chess-clock.low-time:not(.disabled-clock) {
+  color: #ffd2d6;
+  border-color: #a75d68;
+  background: #4c2c33;
+}
+:root[data-theme="dark"] .chess-clock.disabled-clock { color: #aebbb2; background: #222d27; }
+:root[data-theme="dark"] .chat-message { color: #d2ddd5; background: #303b34; }
+:root[data-theme="dark"] .chat-message.mine { color: #d9f0df; background: #2b4735; }
+:root[data-theme="dark"] .chat-message.system { color: #aab7ae; }
+:root[data-theme="dark"] .move-cell { color: #d2ddd5; }
+:root[data-theme="dark"] .move-cell.last-move {
+  color: #d9ebff;
+  background: #29445b;
+  box-shadow: inset 0 0 0 1px #527b9d;
+}
+:root[data-theme="dark"] .game-over-card {
+  background: linear-gradient(135deg, #263c2e, #3e3034);
+}
+:root[data-theme="dark"] .game-over-card > strong { color: #d5ead9; }
+:root[data-theme="dark"] .board-game-overlay { background: rgba(0, 0, 0, .48); }
+:root[data-theme="dark"] .board-overlay-panel {
+  border-color: #506258;
+  background: rgba(27, 39, 33, .98);
+}
+:root[data-theme="dark"] .board-overlay-panel .rematch-setup-panel { background: #202d26; }
+:root[data-theme="dark"] #myBoard .white-1e1d7 { background-color: #b7c4bb; }
+:root[data-theme="dark"] #myBoard .black-3c85d { background-color: #53685c; }
+:root[data-theme="dark"] #myBoard .square-55d63.last-move {
+  background-image: linear-gradient(rgba(104, 169, 224, .48), rgba(104, 169, 224, .48));
+  box-shadow: inset 0 0 0 2px rgba(137, 190, 235, .78);
+}
+:root[data-theme="dark"] #myBoard .square-55d63.in-check,
+:root[data-theme="dark"] #myBoard .square-55d63[data-check-highlight="true"] {
+  background-color: #e95e6a !important;
+  background-image: linear-gradient(rgba(231, 72, 86, .88), rgba(231, 72, 86, .88)) !important;
+}
+:root[data-theme="dark"] .help-item {
+  background: #26342c;
+}
+:root[data-theme="dark"] .help-note {
+  color: #dbc8ab;
+  background: #3c3428;
+}
+:root[data-theme="dark"] .mini-board {
+  border-color: #26342c;
+  background: #202b25;
+}
+:root[data-theme="dark"] .mini-board span { color: #d7e5da; background: #35443b; }
+:root[data-theme="dark"] .mini-board span:nth-child(8n+1),
+:root[data-theme="dark"] .mini-board span:nth-child(8n+3),
+:root[data-theme="dark"] .mini-board span:nth-child(8n+6),
+:root[data-theme="dark"] .mini-board span:nth-child(8n+8) { background: #53685c; }
+:root[data-theme="dark"] .hero-art::before { background: #26372c; }
+:root[data-theme="dark"] .floating-note {
+  color: #d4dfd7;
+  border-color: #405247;
+  background: rgba(27, 39, 33, .95);
+}
+:root[data-theme="dark"] .art-caption { color: #aebbb2; }
+:root[data-theme="dark"] .brand-mark { color: #d4e8d8; }
+:root[data-theme="dark"] .zero-trace-toggle,
+:root[data-theme="dark"] .e2ee-controls label { color: var(--ink); }
+.theme-toggle { white-space: nowrap; }
