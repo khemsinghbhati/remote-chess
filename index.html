@@ -32,8 +32,27 @@
         <p class="hero-description">A cozy place for a thoughtful game, a friendly rematch, and a little bit of friendly rivalry.</p>
 
         <div class="join-card automatic-room-card">
-          <p class="automatic-code-title">No code to choose. No account to create.</p>
-          <p class="automatic-code-copy">We'll automatically assign a unique player code when your chess room opens, then save it in this browser.</p>
+          <p class="automatic-code-title">Choose your room type</p>
+          <fieldset class="room-mode-selector" aria-describedby="roomModeHelp">
+            <legend class="visually-hidden">Choose Casual or Secure mode</legend>
+            <div class="room-mode-options">
+              <label class="room-mode-option">
+                <input type="radio" name="roomMode" value="casual" checked>
+                <span class="room-mode-option-copy">
+                  <strong>Casual</strong>
+                  <span>Standard chess. Your player code and unfinished game can be saved in this browser.</span>
+                </span>
+              </label>
+              <label class="room-mode-option">
+                <input type="radio" name="roomMode" value="secure">
+                <span class="room-mode-option-copy">
+                  <strong>Secure</strong>
+                  <span>End-to-end encryption with Zero-Trace. Refreshing or closing the tab loses the unfinished game.</span>
+                </span>
+              </label>
+            </div>
+          </fieldset>
+          <p class="automatic-code-copy" id="roomModeHelp">Casual mode saves your player code in this browser for future visits.</p>
           <div class="player-code-card fresh-room-code-card" id="freshRoomCodeCard" hidden aria-live="polite">
             <div>
               <span class="small-label">YOUR NEW PLAYER CODE</span>
@@ -42,8 +61,8 @@
             </div>
             <button class="button button-soft button-small" id="copyFreshRoomCodeButton" type="button">Copy code</button>
           </div>
-          <a class="button button-primary button-full" href="connect.html">Create my chess room <span aria-hidden="true">→</span></a>
-          <p class="privacy-note"><span aria-hidden="true">✦</span> Share your generated code with a friend so they can connect to you.</p>
+          <a class="button button-primary button-full" id="openSelectedRoomButton" href="../connect.html">Open Casual room <span aria-hidden="true">→</span></a>
+          <p class="privacy-note" id="roomModePrivacyNote"><span aria-hidden="true">✦</span> Share your generated player code with a friend to connect.</p>
         </div>
 
         <div class="hero-footnote">
