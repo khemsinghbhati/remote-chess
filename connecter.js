@@ -209,6 +209,7 @@
   let e2eeLocalConfirmed = false;
   let e2eePeerConfirmed = false;
   let e2eeHelloSent = false;
+  let e2eeHelloSending = false;
   let e2eeGeneration = 0;
   let e2eeSecurityError = '';
   let e2eeSendChain = Promise.resolve();
@@ -773,6 +774,7 @@
     e2eeLocalConfirmed = false;
     e2eePeerConfirmed = false;
     e2eeHelloSent = false;
+    e2eeHelloSending = false;
     e2eeSendChain = Promise.resolve();
     e2eeReceiveChain = Promise.resolve();
     e2eePendingPackets = [];
@@ -829,14 +831,20 @@
   }
 
   function sendE2EEHello(conn, generation) {
-    if (e2eeHelloSent) return;
+    if (e2eeHelloSent || e2eeHelloSending) return;
     const currentGeneration = typeof generation === 'number' ? generation : e2eeGeneration;
+    e2eeHelloSending = true;
     Promise.resolve(e2eeInitPromise).then(function (session) {
       if (!session || currentGeneration !== e2eeGeneration ||
-          connection !== conn || !conn.open || e2eeHelloSent) return;
+          connection !== conn || !conn.open || e2eeHelloSent) {
+        if (currentGeneration === e2eeGeneration) e2eeHelloSending = false;
+        return;
+      }
       conn.send({ type: 'e2ee-hello', pub: session.getPublicKeyBase64() });
       e2eeHelloSent = true;
+      e2eeHelloSending = false;
     }).catch(function (error) {
+      if (currentGeneration === e2eeGeneration) e2eeHelloSending = false;
       abortSecurityViolation(error && error.message ? error.message : 'Could not send ECDH hello.');
     });
   }
@@ -909,7 +917,14 @@
     if (rawPacket.type !== 'e2ee-msg') {
       throw new Error('Rejected unencrypted game packet: ' + safeText(rawPacket.type || 'unknown', 40));
     }
-    const packet = await session.decryptPacket(rawPacket);
+    let packet;
+    try {
+      packet = await session.decryptPacket(rawPacket);
+    } catch (error) {
+      throw new Error(e2eePeerReady ?
+        'Encrypted packet authentication or sequence check failed' :
+        'Passphrase mismatch or tampered key-confirmation packet');
+    }
     if (!packet || typeof packet !== 'object' || typeof packet.type !== 'string') {
       throw new Error('Malformed decrypted packet');
     }
