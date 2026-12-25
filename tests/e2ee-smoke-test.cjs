@@ -53,9 +53,9 @@ async function main() {
 
   const first = await alice.encryptPacket({ type: 'test', move: 'e4', counter: 1 });
   assert.equal(first.type, 'e2ee-msg');
-  assert.deepEqual(
-    await bob.decryptPacket(first),
-    { type: 'test', move: 'e4', counter: 1 },
+  assert.equal(
+    JSON.stringify(await bob.decryptPacket(first)),
+    JSON.stringify({ type: 'test', move: 'e4', counter: 1 }),
     'peer must decrypt an authenticated application packet'
   );
   await expectReject(bob.decryptPacket(first), 'replayed packets must be rejected');
@@ -70,16 +70,16 @@ async function main() {
     bob.decryptPacket(tampered),
     'modified ciphertext must fail AES-GCM authentication'
   );
-  assert.deepEqual(
-    await bob.decryptPacket(second),
-    { type: 'test', move: 'e5', counter: 2 },
+  assert.equal(
+    JSON.stringify(await bob.decryptPacket(second)),
+    JSON.stringify({ type: 'test', move: 'e5', counter: 2 }),
     'failed authentication must not advance the receive sequence'
   );
 
   const reply = await bob.encryptPacket({ type: 'test-reply', ok: true });
-  assert.deepEqual(
-    await alice.decryptPacket(reply),
-    { type: 'test-reply', ok: true },
+  assert.equal(
+    JSON.stringify(await alice.decryptPacket(reply)),
+    JSON.stringify({ type: 'test-reply', ok: true }),
     'directional keys must work in both directions'
   );
 
