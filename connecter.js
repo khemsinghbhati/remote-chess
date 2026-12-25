@@ -4047,21 +4047,26 @@
   }
 
 
+  const BOARD_FILES = 'abcdefgh';
+
+  function findKingSquare(color) {
+    for (let rank = 8; rank >= 1; rank -= 1) {
+      for (let fileIndex = 0; fileIndex < 8; fileIndex += 1) {
+        const square = BOARD_FILES.charAt(fileIndex) + String(rank);
+        const piece = game.get(square);
+        if (piece && piece.type === 'k' && piece.color === color) {
+          return square;
+        }
+      }
+    }
+    return null;
+  }
+
   function showCheckResolutionFeedback() {
     if (!game.in_check()) return false;
     el.boardHint.textContent = 'You are in check. Choose a legal move that gets your king out of check.';
     showToast('That move does not resolve check. Move your king to safety, block the check, or capture the checking piece.', 'error');
-    const rows = game.board();
-    let kingSquare = null;
-    for (let row = 0; row < rows.length && !kingSquare; row += 1) {
-      for (let col = 0; col < rows[row].length; col += 1) {
-        const piece = rows[row][col];
-        if (piece && piece.type === 'k' && piece.color === game.turn()) {
-          kingSquare = 'abcdefgh'.charAt(col) + String(8 - row);
-          break;
-        }
-      }
-    }
+    const kingSquare = findKingSquare(game.turn());
     const kingElement = kingSquare && el.myBoard.querySelector('.square-' + kingSquare);
     if (kingElement) {
       kingElement.classList.remove('check-attempt-pulse');
@@ -4236,33 +4241,15 @@
       if (target) target.classList.add('premove-target');
     }
 
-    // Paint the checked king after the board DOM has settled. Inline important
-    // styles deliberately outrank Chessboard.js square colours and last-move
-    // overlays, so a check tile remains visibly red on either board colour.
     function paintCheckedKingSquare() {
       const currentSquares = Array.from(el.myBoard.querySelectorAll('.square-55d63'));
       currentSquares.forEach(function (square) {
         square.classList.remove('in-check');
         square.removeAttribute('data-check-highlight');
-        square.style.removeProperty('background-color');
-        square.style.removeProperty('background-image');
-        square.style.removeProperty('box-shadow');
-        square.style.removeProperty('outline');
-        square.style.removeProperty('outline-offset');
       });
       if (!game.in_check()) return;
 
-      const rows = game.board();
-      let kingSquareName = null;
-      for (let row = 0; row < rows.length && !kingSquareName; row += 1) {
-        for (let col = 0; col < rows[row].length; col += 1) {
-          const piece = rows[row][col];
-          if (piece && piece.type === 'k' && piece.color === game.turn()) {
-            kingSquareName = 'abcdefgh'.charAt(col) + String(8 - row);
-            break;
-          }
-        }
-      }
+      const kingSquareName = findKingSquare(game.turn());
       if (!kingSquareName) return;
 
       const kingSquare = currentSquares.find(function (square) {
@@ -4275,15 +4262,6 @@
       }
       kingSquare.classList.add('in-check');
       kingSquare.setAttribute('data-check-highlight', 'true');
-      kingSquare.style.setProperty('background-color', '#e95e6a', 'important');
-      kingSquare.style.setProperty(
-        'background-image',
-        'linear-gradient(rgba(231, 72, 86, .88), rgba(231, 72, 86, .88))',
-        'important'
-      );
-      kingSquare.style.setProperty('box-shadow', 'inset 0 0 0 4px rgba(142, 24, 39, .94)', 'important');
-      kingSquare.style.setProperty('outline', '2px solid rgba(142, 24, 39, .9)', 'important');
-      kingSquare.style.setProperty('outline-offset', '-3px', 'important');
     }
 
     paintCheckedKingSquare();
@@ -4540,9 +4518,16 @@
   // A lone king can never mate, and a single bishop or knight cannot mate a
   // lone king.
   function canStillWinOnTime(colour) {
-    const pieces = [].concat.apply([], game.board()).filter(Boolean);
-    const own = pieces.filter(function (p) { return p.color === colour && p.type !== 'k'; });
-    const others = pieces.filter(function (p) { return p.color !== colour && p.type !== 'k'; });
+    const own = [];
+    const others = [];
+    for (let rank = 8; rank >= 1; rank -= 1) {
+      for (let fileIndex = 0; fileIndex < 8; fileIndex += 1) {
+        const piece = game.get(BOARD_FILES.charAt(fileIndex) + String(rank));
+        if (!piece || piece.type === 'k') continue;
+        if (piece.color === colour) own.push(piece);
+        else others.push(piece);
+      }
+    }
     if (own.length === 0) return false;
     return !(others.length === 0 && own.length === 1 && (own[0].type === 'b' || own[0].type === 'n'));
   }
