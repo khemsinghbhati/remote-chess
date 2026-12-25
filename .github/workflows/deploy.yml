@@ -7,6 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: remote-chess-github-pages
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
@@ -22,7 +26,7 @@ jobs:
         run: node --check connecter.js
 
   deploy:
-    name: Publish GitHub Pages
+    name: Publish production and Security preview
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: validate
     environment:
@@ -34,16 +38,33 @@ jobs:
       id-token: write
     runs-on: ubuntu-latest
     steps:
-      - name: Check out repository
+      - name: Check out production source
         uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main
+
+      - name: Check out Security preview source
+        uses: actions/checkout@v4
+        with:
+          ref: Security
+          path: security-source
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
+      - name: Build combined site
+        run: |
+          mkdir -p dist/security
+          rsync -a --exclude='.git' --exclude='.github' main/ dist/
+          rsync -a --exclude='.git' --exclude='.github' security-source/ dist/security/
+          test -f dist/index.html
+          test -f dist/security/index.html
+
       - name: Upload static site
         uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: dist
 
       - name: Deploy to GitHub Pages
         id: deployment
