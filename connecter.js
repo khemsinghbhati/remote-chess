@@ -4106,7 +4106,18 @@
       sendPacket({ type: 'sync-request', gameId: gameId });
       return null;
     }
-    const terminal = getTerminalResult();
+    let terminal = getTerminalResult();
+    // chess.js also marks a mating SAN with '#'. Keep this local-move fallback
+    // so the player who delivered mate never depends only on a later peer packet.
+    if (!terminal && typeof move.san === 'string' && /#$/.test(move.san)) {
+      const winner = move.color === 'w' ? 'white' : 'black';
+      terminal = {
+        winner: winner,
+        message: winner === myColour ?
+          'Checkmate! Lovely play — you win!' :
+          'Checkmate. Your friend takes this one!'
+      };
+    }
     if (terminal) {
       GameClock.stop();
       storageRemove(GAME_SESSION_STORAGE_KEY);
@@ -4142,7 +4153,32 @@
     // result UI. The completed position is then rendered beneath the popup.
     if (terminal) {
       renderFinalMoveList();
-      finishGame(terminal.winner, terminal.message, true, true);
+      try {
+        finishGame(terminal.winner, terminal.message, true, true);
+      } catch (error) {
+        console.error('Could not complete the local checkmate transition:', error);
+      }
+
+      // Enforce the delivering player's terminal UI locally as well. This is
+      // intentionally idempotent with finishGame() and cannot wait for an ACK.
+      gameOver = true;
+      gameStarted = false;
+      if (!gameResult) {
+        gameResult = {
+          winner: terminal.winner,
+          message: terminal.message,
+          resultType: 'position-terminal'
+        };
+      }
+      GameClock.stop();
+      GameClock.render();
+      recordCurrentMoveInChat();
+      renderFinalMoveList();
+      if (!gameOverResultChatLogged) {
+        addChatMessage('Remote Chess', gameResult.message, 'system');
+        gameOverResultChatLogged = true;
+      }
+      renderGameOverCard(gameResult.winner, gameResult.message);
       try {
         if (board) setBoardPosition(game.fen(), false);
         updateHighlights();
