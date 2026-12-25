@@ -68,7 +68,7 @@
     if (!window.isSecureContext || !window.crypto || !window.crypto.subtle) {
       throw new Error('Web Crypto requires HTTPS or localhost. Plain LAN HTTP is not supported.');
     }
-    const secret = String(passphrase || '').trim();
+    let secret = String(passphrase || '').trim();
     if (secret.length < 12) {
       throw new Error('Use a shared passphrase with at least 12 characters.');
     }
@@ -139,9 +139,10 @@
         const highPublic = amLow ? peerPublicBytes : publicKeyBytes;
         const transcript = concatBytes(encoder.encode(VERSION), lowPublic, highPublic);
         const pskSalt = await digest(concatBytes(encoder.encode(VERSION + ':psk:'), transcript));
+        const passphraseBytes = encoder.encode(secret);
         const passphraseKey = await window.crypto.subtle.importKey(
           'raw',
-          encoder.encode(secret),
+          passphraseBytes,
           'PBKDF2',
           false,
           ['deriveBits']
@@ -156,6 +157,8 @@
           passphraseKey,
           256
         ));
+        passphraseBytes.fill(0);
+        secret = '';
         const inputKeyMaterial = concatBytes(sharedSecret, pskBits);
         const hkdfKey = await window.crypto.subtle.importKey(
           'raw',
@@ -225,6 +228,7 @@
 
       destroy: function () {
         destroyed = true;
+        secret = '';
         if (publicKeyBytes) publicKeyBytes.fill(0);
         keyPair = null;
         sendKey = null;
