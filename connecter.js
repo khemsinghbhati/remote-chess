@@ -206,6 +206,7 @@
   let readyReceived = false;
   let hoveredSquare = null;
   const explicitFeedbackAt = new WeakMap();
+  const explicitPingAt = new WeakMap();
   let activeFeedbackClickButton = null;
   const markedSquares = new Set();
   const boardArrows = new Map();
@@ -426,6 +427,9 @@
   }
 
   function pingAndBounce(element) {
+    const pingTime = Date.now();
+    if (element) explicitPingAt.set(element, pingTime);
+    if (activeFeedbackClickButton) explicitPingAt.set(activeFeedbackClickButton, pingTime);
     SoundFX.playPing();
     bounceElement(element);
   }
@@ -4744,6 +4748,8 @@
     if (!actionButton || actionButton.disabled) return;
     const bouncedAt = explicitFeedbackAt.get(actionButton) || 0;
     if (Date.now() - bouncedAt < 120) {
+      const pingedAt = explicitPingAt.get(actionButton) || 0;
+      if (Date.now() - pingedAt >= 120) SoundFX.playPing();
       activeFeedbackClickButton = null;
       return;
     }
