@@ -43,7 +43,7 @@ jobs:
       - name: Prepare static preview output
         run: |
           mkdir -p dist
-          cp index.html connect.html help.html style.css connecter.js theme.js landing.js e2ee.js .nojekyll dist/
+          cp index.html connect.html help.html style.css connecter.js theme.js landing.js e2ee.js remote-chess-config.js .nojekyll dist/
           cp -R vendor img dist/
           if [ -f documentation.pdf ]; then cp documentation.pdf dist/; fi
 
