@@ -216,6 +216,10 @@
   let e2eeReceiveChain = Promise.resolve();
   let e2eePendingPackets = [];
   const MAX_E2EE_PENDING_PACKETS = 200;
+  // Kept only in this tab's memory so a temporary network interruption can
+  // establish a fresh E2EE session without asking the user to retype the phrase.
+  // It is never written to localStorage, sessionStorage, cookies, or a server.
+  let matchPassphraseInMemory = '';
   let lastChatMovePly = 0;
   let gameOverResultChatLogged = false;
   const GAME_SESSION_VERSION = 1;
@@ -268,7 +272,6 @@
   let activeBoardTouch = null;
   let interactionRevision = 0;
   let automaticReconnectAttempts = 0;
-  const MAX_AUTOMATIC_RECONNECT_ATTEMPTS = 8;
   const BOARD_DRAG_THRESHOLD = 16;
   let selectedTimeControl = { minutes: 3, increment: 2 };
   let rematchTimeControl = { minutes: 3, increment: 2 };
@@ -801,10 +804,19 @@
     setConnectionStatus('The encrypted connection failed verification. Reconnect and compare the safety code again.', 'error');
   }
 
+  function getActiveMatchPassphrase() {
+    const entered = el.matchPassphrase ? el.matchPassphrase.value.trim() : '';
+    if (entered.length > 0) {
+      if (entered.length >= 12) matchPassphraseInMemory = entered;
+      return entered;
+    }
+    return matchPassphraseInMemory;
+  }
+
   function beginE2EEHandshake(conn) {
     resetE2EETransport(false);
     const generation = e2eeGeneration;
-    const passphrase = el.matchPassphrase ? el.matchPassphrase.value.trim() : '';
+    const passphrase = getActiveMatchPassphrase();
     if (passphrase.length < 12) {
       abortSecurityViolation('Enter the same passphrase (at least 12 characters) on both devices before connecting.');
       return;
@@ -1615,14 +1627,10 @@
       el.boardHint.textContent = 'Waiting for your friend to reconnect. You can also reconnect manually.';
       return;
     }
-    if (automaticReconnectAttempts >= MAX_AUTOMATIC_RECONNECT_ATTEMPTS) {
-      el.abandonSavedGameButton.hidden = false;
-      el.boardHint.textContent = 'Automatic reconnection paused. You can keep this saved game or leave it.';
-      setConnectionStatus('Could not reconnect automatically. Your unfinished game is still saved.', 'error');
-      return;
-    }
+    // Keep retrying while this in-memory game is active. Back off to 20s to
+    // avoid hammering PeerServer during a long outage, but never give up.
     const wait = Number.isFinite(delay) ? delay :
-      Math.min(1200 * Math.pow(2, automaticReconnectAttempts), 20000);
+      Math.min(1200 * Math.pow(2, Math.min(automaticReconnectAttempts, 5)), 20000);
     automaticReconnectTimer = window.setTimeout(function () {
       automaticReconnectTimer = null;
       if (connection && connection.open) return;
@@ -1840,6 +1848,7 @@
     const oldPlayerId = playerId;
     const oldConnection = connection;
     const oldPeer = peer;
+    matchPassphraseInMemory = '';
 
     // Notify an active opponent before disconnecting so their saved match is
     // cleared too; this is a room reset, not a resignation or a chess result.
@@ -2807,7 +2816,9 @@
       }
       if (board && !gameOver) {
         el.boardHint.textContent = gameId ?
-          'Connection lost — your position is saved. Reconnecting…' :
+          (zeroTraceModeActive ?
+            'Connection lost — your game remains in this tab’s memory only. Reconnecting…' :
+            'Connection lost — your position is saved. Reconnecting…') :
           'Connection lost — the board is paused.';
       }
       if (gameId && gameStarted && !gameOver) scheduleAutomaticResume();
@@ -2843,7 +2854,7 @@
 
   function connectToOpponent(rawId) {
     if (connection || incomingChallenge || pendingChallenge) return;
-    const passphrase = el.matchPassphrase ? el.matchPassphrase.value.trim() : '';
+    const passphrase = getActiveMatchPassphrase();
     if (passphrase.length < 12) {
       setE2eeBanner('error', 'Enter a shared passphrase of at least 12 characters before connecting.');
       if (el.matchPassphrase) el.matchPassphrase.focus();
@@ -5553,7 +5564,7 @@
     });
 
     peer.on('connection', function (conn) {
-      const incomingPassphrase = el.matchPassphrase ? el.matchPassphrase.value.trim() : '';
+      const incomingPassphrase = getActiveMatchPassphrase();
       if (incomingPassphrase.length < 12) {
         setE2eeBanner('error', 'Incoming connection rejected. Enter the shared passphrase first.');
         try { conn.close(); } catch (error) {}
@@ -5706,6 +5717,7 @@
     persistGameSession();
     if (e2eeSession) e2eeSession.destroy();
     if (el.matchPassphrase) el.matchPassphrase.value = '';
+    matchPassphraseInMemory = '';
     nativeSignalDisabled = true;
     if (peerReconnectTimer !== null) window.clearTimeout(peerReconnectTimer);
     peerReconnectTimer = null;
