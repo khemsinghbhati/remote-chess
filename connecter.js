@@ -1647,18 +1647,18 @@
       el.abandonSavedGameButton.hidden = false;
       el.reconnectNowButton.hidden = false;
       el.reconnectNowButton.disabled = false;
-      setConnectionStatus('Your saved game is restored. Waiting for your friend to reconnect…', 'ready');
+      setConnectionStatus('Waiting for your friend to reconnect…', 'ready');
       el.boardHint.textContent = clockAwaitingReconciliation ?
         'Your clock expired while offline. The game is paused until your friend reconnects and the moves are reconciled.' :
-        'Waiting for your friend to reconnect. You can leave this saved game at any time.';
+        'Waiting for your friend to reconnect. You can reconnect manually.';
     } else {
       setConnectionStatus(
-        'Your saved position is restored. Reconnecting with ' + opponentId + '…',
+        'Reconnecting with ' + opponentId + '…',
         'ready'
       );
       el.boardHint.textContent = clockAwaitingReconciliation ?
         'Your clock expired while offline. It is paused until the other board confirms the final position.' :
-        'Your saved game is safe. Reconnecting to continue…';
+        'Your match remains in this tab’s memory. Reconnecting…';
     }
     startSessionPersistence();
     startMoveRetryLoop();
@@ -1979,7 +1979,7 @@
       setConnectionStatus('You are connected with ' + opponentId + '. Have a lovely game!', 'success');
       addChatMessage('Remote Chess', 'You are connected. Good luck, and have fun!', 'system');
     } else {
-      setConnectionStatus('Your saved game was restored locally. Reconnecting…', 'ready');
+      setConnectionStatus('Your match is in this tab’s memory. Reconnecting…', 'ready');
     }
     SoundFX.renderToggle();
     if (!board) {
@@ -2603,7 +2603,7 @@
           return ['disconnected', 'failed', 'closed'].includes(value);
         });
         if (!stillBroken) return;
-        setConnectionStatus('The connection was interrupted. Saving your game and reconnecting…', 'error');
+        setConnectionStatus('Connection interrupted. Reconnecting…', 'error');
         try { conn.close(); } catch (error) {
           console.warn('Could not close an interrupted connection:', error);
         }
@@ -2841,17 +2841,15 @@
       if (!didOpen) {
         setConnectionStatus('The connection closed before the game could start. Check the player code and network, then try again.', 'error');
       } else if (securityFailure) {
-        setConnectionStatus('Secure verification failed. Automatic reconnect is stopped. Re-enter the shared passphrase and verify the safety code carefully.', 'error');
+        setConnectionStatus('Security check failed. Re-enter the shared passphrase and verify the safety code.', 'error');
       } else if (playerId < opponentId) {
-        setConnectionStatus('Network interrupted. Reconnecting automatically…', 'ready');
+        setConnectionStatus('Connection lost. Reconnecting…', 'ready');
       } else {
-        setConnectionStatus('Network interrupted. Your room is waiting for your friend to reconnect…', 'ready');
+        setConnectionStatus('Waiting for your friend to reconnect…', 'ready');
       }
       if (board && !gameOver) {
         el.boardHint.textContent = gameId ?
-          (zeroTraceModeActive ?
-            'Connection lost — your game remains in this tab’s memory only. Reconnecting…' :
-            'Connection lost — your position is saved. Reconnecting…') :
+          'Connection lost — your game remains in this tab’s memory. Reconnecting…' :
           'Connection lost — the board is paused.';
       }
       if (gameId && gameStarted && !gameOver && !securityFailure) scheduleAutomaticResume();
@@ -3240,7 +3238,7 @@
           }
         } else {
           setConnectionStatus(
-            'The other browser has a different saved game. Reconnect using the same match on both devices.',
+            'The other browser has a different match. Reconnect using the same match on both devices.',
             'error'
           );
         }
@@ -5626,7 +5624,7 @@
       if (gameId && gameStarted && !gameOver && savedOpponentId) {
         el.toConnectID.value = savedOpponentId;
         if (playerId < savedOpponentId) {
-          setConnectionStatus('Your saved game is ready. Reconnecting with ' + savedOpponentId + '…', 'ready');
+          setConnectionStatus('Your match is ready. Reconnecting with ' + savedOpponentId + '…', 'ready');
           window.setTimeout(function () {
             if (gameStarted && !gameOver && (!connection || !connection.open)) {
               connectToOpponent(savedOpponentId);
@@ -5636,8 +5634,8 @@
           el.abandonSavedGameButton.hidden = false;
           el.reconnectNowButton.hidden = false;
           el.reconnectNowButton.disabled = false;
-          setConnectionStatus('Your saved game is restored. Waiting for your friend to reconnect…', 'ready');
-          el.boardHint.textContent = 'Waiting for your friend to reconnect. You can leave this saved game at any time.';
+          setConnectionStatus('Waiting for your friend to reconnect…', 'ready');
+          el.boardHint.textContent = 'Waiting for your friend to reconnect. You can reconnect manually.';
         }
       } else {
         setConnectionStatus('Your room is ready. Game traffic connects directly to the other browser.', 'ready');
