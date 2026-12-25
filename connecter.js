@@ -5465,6 +5465,35 @@
     }).join('');
   }
 
+  function schedulePeerSignalingReconnect() {
+    if (isRoomResetting || !peer || peer.destroyed || peer.open || peerReconnectTimer !== null) return;
+
+    const reconnectPeer = peer;
+    const delay = Math.min(1000 * Math.pow(2, Math.min(peerReconnectAttempts, 4)), 15000);
+    peerReconnectAttempts += 1;
+    setConnectionStatus('Connection service interrupted. Retrying room registration…', 'ready');
+
+    peerReconnectTimer = window.setTimeout(function () {
+      peerReconnectTimer = null;
+      if (isRoomResetting || peer !== reconnectPeer || !peer || peer.destroyed || peer.open) return;
+
+      try {
+        reconnectPeer.reconnect();
+      } catch (error) {
+        console.warn('Peer reconnect attempt failed:', error);
+      }
+
+      // PeerJS can report a failed reconnect through an error event rather than
+      // emitting another disconnected event. Watch for a missing open event
+      // and schedule another bounded-backoff attempt.
+      peerReconnectTimer = window.setTimeout(function () {
+        peerReconnectTimer = null;
+        if (isRoomResetting || peer !== reconnectPeer || !peer || peer.destroyed || peer.open) return;
+        schedulePeerSignalingReconnect();
+      }, 8000);
+    }, delay);
+  }
+
   async function initializePeer() {
     if (typeof Peer !== 'function') {
       setConnectionStatus('PeerJS could not load. Check your internet connection and reload.', 'error');
@@ -5619,26 +5648,16 @@
     });
 
     peer.on('disconnected', function () {
-      if (isRoomResetting || !peer || peer.destroyed || peerReconnectTimer !== null) return;
-      setConnectionStatus('Reconnecting to the connection service…');
-      const reconnectPeer = peer;
-      const delay = Math.min(1000 * Math.pow(2, peerReconnectAttempts), 15000);
-      peerReconnectAttempts += 1;
-      peerReconnectTimer = window.setTimeout(function () {
-        peerReconnectTimer = null;
-        if (isRoomResetting || peer !== reconnectPeer || !peer || peer.destroyed || peer.open) return;
-        try {
-          peer.reconnect();
-        } catch (error) {
-          console.error('Peer reconnect failed:', error);
-          setConnectionStatus('Could not reconnect. Reload this page to try again.', 'error');
-        }
-      }, delay);
+      schedulePeerSignalingReconnect();
     });
 
     peer.on('error', function (error) {
       if (isRoomResetting || !peer || peer.destroyed) return;
       console.error('PeerJS error:', error);
+      if (initialPeerOpenHandled && !peer.open &&
+          ['network', 'socket-error', 'server-error'].includes(error.type)) {
+        schedulePeerSignalingReconnect();
+      }
       if (!connection && !incomingChallenge && !pendingChallenge) {
         el.connectButton.disabled = false;
       }
