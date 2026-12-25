@@ -18,15 +18,38 @@
     return;
   }
 
+  const zeroTraceToggleAtBoot = document.getElementById('zeroTraceMode');
+  let zeroTraceModeActive = zeroTraceToggleAtBoot ? zeroTraceToggleAtBoot.checked : true;
+  function isPrivateGameStorageKey(key) {
+    return key === 'myID' || key === 'remoteChessFreshRoomCode' ||
+      (typeof key === 'string' && key.indexOf('remoteChessGame:') === 0);
+  }
+  function clearZeroTraceStorageArtifacts() {
+    try {
+      window.localStorage.removeItem('myID');
+      window.localStorage.removeItem('remoteChessFreshRoomCode');
+      const keys = [];
+      for (let index = 0; index < window.localStorage.length; index += 1) {
+        const key = window.localStorage.key(index);
+        if (key && key.indexOf('remoteChessGame:') === 0) keys.push(key);
+      }
+      keys.forEach(function (key) { window.localStorage.removeItem(key); });
+    } catch (error) {
+      console.warn('Could not clear saved chess data for Zero-Trace Mode:', error);
+    }
+  }
   function storageGet(key) {
+    if (zeroTraceModeActive && isPrivateGameStorageKey(key)) return null;
     try { return window.localStorage.getItem(key); } catch (error) { return null; }
   }
   function storageSet(key, value) {
+    if (zeroTraceModeActive && isPrivateGameStorageKey(key)) return false;
     try { window.localStorage.setItem(key, value); return true; } catch (error) { return false; }
   }
   function storageRemove(key) {
     try { window.localStorage.removeItem(key); return true; } catch (error) { return false; }
   }
+  if (zeroTraceModeActive) clearZeroTraceStorageArtifacts();
 
   let playerId = (storageGet('myID') || '').trim();
   const validPlayerCode = /^[A-Za-z0-9]{1,12}$/.test(playerId);
@@ -59,6 +82,12 @@
 
   const el = {
     playerID: document.getElementById('playerID'),
+    matchPassphrase: document.getElementById('matchPassphrase'),
+    zeroTraceMode: document.getElementById('zeroTraceMode'),
+    e2eeStatusBanner: document.getElementById('e2eeStatusBanner'),
+    e2eeVerificationControls: document.getElementById('e2eeVerificationControls'),
+    e2eeSafetyCode: document.getElementById('e2eeSafetyCode'),
+    e2eeConfirmButton: document.getElementById('e2eeConfirmButton'),
     copyIDButton: document.getElementById('copyIDButton'),
     timePresets: document.querySelectorAll('.preset-button[data-min]'),
     customTimeButton: document.getElementById('customTimeButton'),
@@ -172,6 +201,20 @@
   let savedGameRestoreAttempted = false;
   let playerIdAllocationAttempts = 0;
   let gameResult = null;
+  let e2eeSession = null;
+  let e2eeInitPromise = null;
+  let e2eeVerified = false;
+  let e2eePeerHelloReceived = false;
+  let e2eePeerReady = false;
+  let e2eeLocalConfirmed = false;
+  let e2eePeerConfirmed = false;
+  let e2eeHelloSent = false;
+  let e2eeGeneration = 0;
+  let e2eeSecurityError = '';
+  let e2eeSendChain = Promise.resolve();
+  let e2eeReceiveChain = Promise.resolve();
+  let e2eePendingPackets = [];
+  const MAX_E2EE_PENDING_PACKETS = 200;
   let lastChatMovePly = 0;
   let gameOverResultChatLogged = false;
   const GAME_SESSION_VERSION = 1;
@@ -318,16 +361,6 @@
   }
 
   const SoundFX = (function () {
-    const root = 'https://images.chesscomfiles.com/chess-themes/sounds/_MP3_/default/';
-    const urls = {
-      move: root + 'move-self.mp3',
-      capture: root + 'capture.mp3',
-      castle: root + 'castle.mp3',
-      check: root + 'move-check.mp3',
-      gameOver: root + 'game-end.mp3',
-      chat: root + 'notify.mp3',
-      ping: root + 'notify.mp3'
-    };
     const fallbackNotes = {
       move: [440],
       capture: [220, 165],
@@ -344,45 +377,29 @@
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
       if (!AudioContextClass) return null;
       if (!audioContext) audioContext = new AudioContextClass();
-      if (audioContext.state === 'suspended') {
-        audioContext.resume().catch(function () {});
-      }
+      if (audioContext.state === 'suspended') audioContext.resume().catch(function () {});
       return audioContext;
     }
 
-    function fallbackTone(name) {
+    function play(name) {
+      if (muted) return;
       const ctx = context();
-      if (!ctx || ctx.state !== 'running' || muted) return;
+      if (!ctx || ctx.state !== 'running') return;
       const notes = fallbackNotes[name] || fallbackNotes.move;
       notes.forEach(function (frequency, index) {
         const oscillator = ctx.createOscillator();
         const gain = ctx.createGain();
         const start = ctx.currentTime + index * 0.085;
-        oscillator.type = 'triangle';
+        oscillator.type = name === 'check' ? 'triangle' : 'sine';
         oscillator.frequency.setValueAtTime(frequency, start);
         gain.gain.setValueAtTime(0.0001, start);
-        gain.gain.exponentialRampToValueAtTime(0.16, start + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.10, start + 0.012);
         gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.17);
         oscillator.connect(gain);
         gain.connect(ctx.destination);
         oscillator.start(start);
         oscillator.stop(start + 0.18);
       });
-    }
-
-    function play(name) {
-      if (muted || !urls[name]) return;
-      try {
-        const audio = new Audio(urls[name]);
-        audio.preload = 'auto';
-        audio.volume = 0.55;
-        const promise = audio.play();
-        if (promise && typeof promise.catch === 'function') {
-          promise.catch(function () { fallbackTone(name); });
-        }
-      } catch (error) {
-        fallbackTone(name);
-      }
     }
 
     function renderToggle() {
@@ -393,9 +410,7 @@
     }
 
     return {
-      unlock: function () {
-        if (!muted) context();
-      },
+      unlock: function () { if (!muted) context(); },
       toggle: function () {
         muted = !muted;
         storageSet('remoteChessMuted', muted ? 'true' : 'false');
@@ -413,9 +428,10 @@
       },
       playGameOver: function () { play('gameOver'); },
       playChatNotification: function () { play('chat'); },
-      playPing: function () { fallbackTone('ping'); }
+      playPing: function () { play('ping'); }
     };
   }());
+
 
   function bounceElement(element) {
     if (!element) return;
@@ -738,19 +754,209 @@
     presentGameOverCard();
   }
 
+  function setE2eeBanner(state, message) {
+    if (!el.e2eeStatusBanner) return;
+    el.e2eeStatusBanner.className = 'e2ee-banner e2ee-' + state;
+    el.e2eeStatusBanner.textContent = message;
+  }
+
+  function resetE2EETransport(preserveError) {
+    e2eeGeneration += 1;
+    if (e2eeSession) {
+      try { e2eeSession.destroy(); } catch (error) {}
+    }
+    e2eeSession = null;
+    e2eeInitPromise = null;
+    e2eeVerified = false;
+    e2eePeerHelloReceived = false;
+    e2eePeerReady = false;
+    e2eeLocalConfirmed = false;
+    e2eePeerConfirmed = false;
+    e2eeHelloSent = false;
+    e2eeSendChain = Promise.resolve();
+    e2eeReceiveChain = Promise.resolve();
+    e2eePendingPackets = [];
+    if (!preserveError) e2eeSecurityError = '';
+    if (el.e2eeVerificationControls) el.e2eeVerificationControls.hidden = true;
+    if (el.e2eeConfirmButton) el.e2eeConfirmButton.disabled = true;
+  }
+
+  function abortSecurityViolation(reason) {
+    if (e2eeSecurityError) return;
+    e2eeSecurityError = safeText(String(reason || 'Unknown security error'), 240);
+    console.error('Remote Chess security abort:', e2eeSecurityError);
+    e2eeVerified = false;
+    e2eePendingPackets = [];
+    const activeConnection = connection;
+    if (e2eeSession) {
+      try { e2eeSession.destroy(); } catch (error) {}
+      e2eeSession = null;
+    }
+    setE2eeBanner('error', 'Connection terminated: ' + e2eeSecurityError);
+    if (activeConnection) {
+      try { activeConnection.close(); } catch (error) {}
+    }
+    setConnectionStatus('The encrypted connection failed verification. Reconnect and compare the safety code again.', 'error');
+  }
+
+  function beginE2EEHandshake(conn) {
+    resetE2EETransport(false);
+    const generation = e2eeGeneration;
+    const passphrase = el.matchPassphrase ? el.matchPassphrase.value.trim() : '';
+    if (passphrase.length < 12) {
+      abortSecurityViolation('Enter the same passphrase (at least 12 characters) on both devices before connecting.');
+      return;
+    }
+    if (!window.ChessE2EE || typeof window.ChessE2EE.createSession !== 'function') {
+      abortSecurityViolation('The local E2EE engine did not load.');
+      return;
+    }
+    setE2eeBanner('pending', 'Generating an ephemeral ECDH key. Waiting for the secure handshake…');
+    e2eeInitPromise = window.ChessE2EE.createSession(passphrase).then(function (session) {
+      if (generation !== e2eeGeneration || connection !== conn) {
+        session.destroy();
+        return null;
+      }
+      e2eeSession = session;
+      if (conn.open) sendE2EEHello(conn, generation);
+      return session;
+    }).catch(function (error) {
+      if (generation === e2eeGeneration) {
+        abortSecurityViolation(error && error.message ? error.message : 'Could not initialize Web Crypto.');
+      }
+      return null;
+    });
+  }
+
+  function sendE2EEHello(conn, generation) {
+    if (e2eeHelloSent) return;
+    const currentGeneration = typeof generation === 'number' ? generation : e2eeGeneration;
+    Promise.resolve(e2eeInitPromise).then(function (session) {
+      if (!session || currentGeneration !== e2eeGeneration ||
+          connection !== conn || !conn.open || e2eeHelloSent) return;
+      conn.send({ type: 'e2ee-hello', pub: session.getPublicKeyBase64() });
+      e2eeHelloSent = true;
+    }).catch(function (error) {
+      abortSecurityViolation(error && error.message ? error.message : 'Could not send ECDH hello.');
+    });
+  }
+
+  function sendEncryptedHandshakePacket(packet, conn) {
+    const activeConnection = conn || connection;
+    const generation = e2eeGeneration;
+    e2eeSendChain = e2eeSendChain.then(async function () {
+      if (!activeConnection || connection !== activeConnection || !activeConnection.open ||
+          generation !== e2eeGeneration || !e2eeSession || !e2eeSession.isReady()) return;
+      const envelope = await e2eeSession.encryptPacket(packet);
+      if (connection === activeConnection && activeConnection.open && generation === e2eeGeneration) {
+        activeConnection.send(envelope);
+      }
+    }).catch(function (error) {
+      abortSecurityViolation('Encryption failed: ' + (error && error.message ? error.message : 'unknown error'));
+    });
+    return e2eeSendChain;
+  }
+
+  function queueEncryptedApplicationPacket(packet, conn) {
+    const activeConnection = conn || connection;
+    const generation = e2eeGeneration;
+    e2eeSendChain = e2eeSendChain.then(async function () {
+      if (!activeConnection || connection !== activeConnection || !activeConnection.open ||
+          generation !== e2eeGeneration || !e2eeVerified || !e2eeSession) return;
+      const envelope = await e2eeSession.encryptPacket(packet);
+      if (connection === activeConnection && activeConnection.open && generation === e2eeGeneration && e2eeVerified) {
+        activeConnection.send(envelope);
+      }
+    }).catch(function (error) {
+      abortSecurityViolation('Encrypted send failed: ' + (error && error.message ? error.message : 'unknown error'));
+    });
+    return e2eeSendChain;
+  }
+
+  function flushE2EEQueue() {
+    if (!e2eeVerified || !connection || !connection.open) return;
+    const queued = e2eePendingPackets.splice(0, e2eePendingPackets.length);
+    queued.forEach(function (packet) { queueEncryptedApplicationPacket(packet, connection); });
+    setE2eeBanner('verified', 'E2EE verified — AES-256-GCM is protecting all match messages.');
+  }
+
+  function completeE2EEVerification() {
+    if (e2eeVerified || !e2eeLocalConfirmed || !e2eePeerConfirmed || !e2eePeerReady) return;
+    e2eeVerified = true;
+    if (el.matchPassphrase) el.matchPassphrase.value = '';
+    flushE2EEQueue();
+    updateControlAvailability();
+    if (el.e2eeConfirmButton) el.e2eeConfirmButton.disabled = true;
+  }
+
+  async function handleEncryptedTransport(conn, rawPacket) {
+    if (connection !== conn) return;
+    if (!rawPacket || typeof rawPacket !== 'object') throw new Error('Malformed data-channel packet');
+    const session = await e2eeInitPromise;
+    if (!session || connection !== conn) throw new Error('E2EE session initialization failed');
+
+    if (rawPacket.type === 'e2ee-hello') {
+      if (e2eePeerHelloReceived || e2eeVerified) throw new Error('Duplicate ECDH hello rejected');
+      const safetyCode = await session.establish(rawPacket.pub);
+      e2eePeerHelloReceived = true;
+      if (el.e2eeSafetyCode) el.e2eeSafetyCode.textContent = safetyCode;
+      if (el.e2eeVerificationControls) el.e2eeVerificationControls.hidden = false;
+      setE2eeBanner('pending', 'Keys derived. Waiting for encrypted key confirmation from your friend; compare the safety code below.');
+      await sendEncryptedHandshakePacket({ type: 'e2ee-ready' }, conn);
+      return;
+    }
+
+    if (rawPacket.type !== 'e2ee-msg') {
+      throw new Error('Rejected unencrypted game packet: ' + safeText(rawPacket.type || 'unknown', 40));
+    }
+    const packet = await session.decryptPacket(rawPacket);
+    if (!packet || typeof packet !== 'object' || typeof packet.type !== 'string') {
+      throw new Error('Malformed decrypted packet');
+    }
+    if (packet.type === 'e2ee-ready') {
+      if (!e2eePeerHelloReceived || e2eePeerReady) throw new Error('Unexpected E2EE key confirmation');
+      e2eePeerReady = true;
+      if (el.e2eeConfirmButton) el.e2eeConfirmButton.disabled = false;
+      setE2eeBanner('pending', 'Passphrase matched. Compare the safety code with your friend, then confirm it below.');
+      return;
+    }
+    if (packet.type === 'e2ee-confirm') {
+      if (!e2eePeerReady || e2eePeerConfirmed) throw new Error('Unexpected safety-code confirmation');
+      e2eePeerConfirmed = true;
+      completeE2EEVerification();
+      if (!e2eeVerified) {
+        setE2eeBanner('pending', 'Your friend confirmed the safety code. Waiting for your confirmation.');
+      }
+      return;
+    }
+    if (!e2eeVerified) throw new Error('Received game data before both players verified the safety code');
+    handlePacket(packet);
+  }
+
+  function confirmE2EESafetyCode() {
+    if (!e2eePeerReady || !e2eeSession || !e2eeSession.isReady() || e2eeLocalConfirmed) return;
+    e2eeLocalConfirmed = true;
+    if (el.e2eeConfirmButton) el.e2eeConfirmButton.disabled = true;
+    setE2eeBanner('pending', 'You confirmed the safety code. Waiting for your friend to confirm…');
+    sendEncryptedHandshakePacket({ type: 'e2ee-confirm' }, connection);
+    completeE2EEVerification();
+  }
+
   function sendPacket(packet) {
     if (!connection || !connection.open) {
       showToast('Your connection is not ready yet.', 'error');
       return false;
     }
-    try {
-      connection.send(packet);
+    if (!e2eeVerified) {
+      if (e2eePendingPackets.length >= MAX_E2EE_PENDING_PACKETS) {
+        abortSecurityViolation('Too many messages were queued while encryption was unverified');
+        return false;
+      }
+      e2eePendingPackets.push(packet);
       return true;
-    } catch (error) {
-      console.error('Could not send peer message:', error);
-      setConnectionStatus('The connection was interrupted. Please reconnect.', 'error');
-      return false;
     }
+    queueEncryptedApplicationPacket(packet, connection);
+    return true;
   }
 
   function stopGameEndRetry() {
@@ -1019,6 +1225,10 @@
   }
 
   function persistGameSession() {
+    if (zeroTraceModeActive) {
+      savedGameSession = null;
+      return false;
+    }
     // Tick explicitly before reading or writing a recovery snapshot. snapshot()
     // itself is now pure and cannot fire timeout handling as a side effect.
     if (gameStarted && !gameOver && GameClock.isRunning()) GameClock.tick();
@@ -1323,6 +1533,7 @@
   }
 
   function restoreSavedGame() {
+    if (zeroTraceModeActive) return false;
     let snapshot = null;
     try {
       const raw = storageGet(GAME_SESSION_STORAGE_KEY);
@@ -1729,7 +1940,20 @@
       position: game.fen(),
       orientation: myColour,
       showNotation: true,
-      pieceTheme: 'img/chesspieces/wikipedia/{piece}.png'
+      pieceTheme: function (piece) {
+        const glyphs = {
+          wK: '♔', wQ: '♕', wR: '♖', wB: '♗', wN: '♘', wP: '♙',
+          bK: '♚', bQ: '♛', bR: '♜', bB: '♝', bN: '♞', bP: '♟'
+        };
+        const isBlack = piece.charAt(0) === 'b';
+        const glyph = glyphs[piece] || '♟';
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">' +
+          '<text x="50" y="79" text-anchor="middle" font-family="DejaVu Sans, Segoe UI Symbol, Noto Sans Symbols 2, serif" ' +
+          'font-size="86" font-weight="700" fill="' + (isBlack ? '#17231c' : '#fffdf8') +
+          '" stroke="' + (isBlack ? '#fffdf8' : '#25382b') + '" stroke-width="2.2" paint-order="stroke">' +
+          glyph + '</text></svg>';
+        return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+      }
     };
     board = Chessboard('myBoard', config);
 
@@ -2279,6 +2503,7 @@
     connection = conn;
     connectionRole = role;
     opponentId = conn.peer || '';
+    beginE2EEHandshake(conn);
     attachPeerConnectionDiagnostics(conn);
     setConnectionStatus('Testing local-network and internet routes to ' + opponentId + '…');
 
@@ -2364,6 +2589,7 @@
       if (connection !== conn) return;
       didOpen = true;
       automaticReconnectAttempts = 0;
+      sendE2EEHello(conn, e2eeGeneration);
       el.abandonSavedGameButton.hidden = true;
       el.reconnectNowButton.hidden = true;
       clearConnectionAttemptTimer();
@@ -2490,8 +2716,13 @@
       }
     });
 
-    conn.on('data', function (packet) {
-      if (connection === conn) handlePacket(packet);
+    conn.on('data', function (rawPacket) {
+      if (connection !== conn) return;
+      e2eeReceiveChain = e2eeReceiveChain.then(function () {
+        return handleEncryptedTransport(conn, rawPacket);
+      }).catch(function (error) {
+        abortSecurityViolation(error && error.message ? error.message : 'Encrypted packet validation failed');
+      });
     });
 
     conn.on('close', function () {
@@ -2501,6 +2732,10 @@
         transportRecoveryTimer = null;
       }
       if (connection !== conn) return;
+      const securityFailure = e2eeSecurityError;
+      resetE2EETransport(!!securityFailure);
+      if (securityFailure) setE2eeBanner('error', 'Connection terminated: ' + securityFailure);
+      else setE2eeBanner('idle', 'Disconnected — session keys wiped from memory.');
       cancelActiveBoardInteractions();
       if (!didOpen && !conn.isNativeFallback) {
         startNativeFallbackFromConnection(conn, 'PeerJS data connection closed before opening');
@@ -2592,6 +2827,12 @@
 
   function connectToOpponent(rawId) {
     if (connection || incomingChallenge || pendingChallenge) return;
+    const passphrase = el.matchPassphrase ? el.matchPassphrase.value.trim() : '';
+    if (passphrase.length < 12) {
+      setE2eeBanner('error', 'Enter a shared passphrase of at least 12 characters before connecting.');
+      if (el.matchPassphrase) el.matchPassphrase.focus();
+      return;
+    }
     const targetId = safeText((rawId || '').trim(), 64);
     if (!/^[A-Za-z0-9]{1,64}$/.test(targetId)) {
       el.connectError.classList.add('visible');
@@ -2616,7 +2857,7 @@
     el.connectButton.disabled = true;
     setConnectionStatus('Sending your invite to ' + targetId + '…');
     try {
-      const conn = peer.connect(targetId, { reliable: true });
+      const conn = peer.connect(targetId, { reliable: true, serialization: 'json' });
       if (!conn) throw new Error('PeerJS did not create a data connection.');
       attachConnection(conn, 'outgoing');
     } catch (error) {
@@ -5027,6 +5268,24 @@
   updatePreGameControls();
   updateControlAvailability();
 
+  if (el.e2eeConfirmButton) {
+    el.e2eeConfirmButton.addEventListener('click', confirmE2EESafetyCode);
+  }
+  if (el.zeroTraceMode) {
+    el.zeroTraceMode.addEventListener('change', function () {
+      zeroTraceModeActive = el.zeroTraceMode.checked;
+      if (zeroTraceModeActive) {
+        clearZeroTraceStorageArtifacts();
+        savedGameSession = null;
+        setConnectionStatus('Zero-Trace Mode is active. Player IDs and games are not saved to local storage.', 'ready');
+      } else {
+        if (playerId) storageSet('myID', playerId);
+        if (gameStarted && !gameOver) persistGameSession();
+        setConnectionStatus('Local recovery is enabled. Your player ID and active game can be saved in this browser.', 'ready');
+      }
+    });
+  }
+
   // ICE automatically checks local host candidates and server-reflexive
   // candidates. Multiple STUN endpoints improve route discovery when one
   // provider is unreachable; a small candidate pool pre-gathers candidates
@@ -5253,6 +5512,12 @@
     });
 
     peer.on('connection', function (conn) {
+      const incomingPassphrase = el.matchPassphrase ? el.matchPassphrase.value.trim() : '';
+      if (incomingPassphrase.length < 12) {
+        setE2eeBanner('error', 'Incoming connection rejected. Enter the shared passphrase first.');
+        try { conn.close(); } catch (error) {}
+        return;
+      }
       if (isRoomResetting) {
         try { conn.close(); } catch (error) {}
         return;
@@ -5398,6 +5663,8 @@
 
   window.addEventListener('beforeunload', function () {
     persistGameSession();
+    if (e2eeSession) e2eeSession.destroy();
+    if (el.matchPassphrase) el.matchPassphrase.value = '';
     nativeSignalDisabled = true;
     if (peerReconnectTimer !== null) window.clearTimeout(peerReconnectTimer);
     peerReconnectTimer = null;
