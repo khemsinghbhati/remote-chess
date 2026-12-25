@@ -1270,6 +1270,10 @@
   }
 
   function resetMatchForRoom() {
+    if (gameOverOverlayTimer !== null) {
+      window.clearTimeout(gameOverOverlayTimer);
+      gameOverOverlayTimer = null;
+    }
     cancelActiveBoardInteractions();
     stopSessionPersistence();
     stopMoveRetryLoop();
@@ -1458,6 +1462,7 @@
     el.opponentColour.textContent = otherColour(myColour).charAt(0).toUpperCase() + otherColour(myColour).slice(1);
     el.youLabel.textContent = playerId;
     el.yourColour.textContent = myColour.charAt(0).toUpperCase() + myColour.slice(1);
+    updatePromotionGlyphs();
     if (isLiveConnection !== false) {
       setConnectionStatus('You are connected with ' + opponentId + '. Have a lovely game!', 'success');
       addChatMessage('Remote Chess', 'You are connected. Good luck, and have fun!', 'system');
@@ -2539,35 +2544,38 @@
 
       case 'game-end': {
         if (gameOver || !gameStarted || packet.gameId !== gameId) break;
-        let terminal = getTerminalResult();
-        if (!terminal && Array.isArray(packet.history) && typeof packet.fen === 'string' &&
-            packet.history.length <= 600 && packet.currentPly === packet.history.length &&
-            isHistoryPrefix(game.history(), packet.history)) {
-          const finalPosition = new Chess();
-          let valid = true;
+        let candidate = null;
+        let terminal = null;
+        let valid = Array.isArray(packet.history) && typeof packet.fen === 'string' &&
+          packet.fen.length <= 120 && packet.history.length <= 600 &&
+          packet.currentPly === packet.history.length &&
+          isHistoryPrefix(game.history(), packet.history);
+        if (valid) {
+          candidate = new Chess();
           for (const san of packet.history) {
-            if (typeof san !== 'string' || san.length > 20 || !finalPosition.move(san)) {
+            if (typeof san !== 'string' || san.length > 20 || !candidate.move(san)) {
               valid = false;
               break;
             }
           }
-          if (valid && finalPosition.fen() === packet.fen) {
-            cancelActiveBoardInteractions();
-            game = finalPosition;
-            currentPly = packet.history.length;
-            const moves = game.history({ verbose: true });
-            const last = moves.length ? moves[moves.length - 1] : null;
-            lastMove = last ? { from: last.from, to: last.to } : null;
-            selectedSquare = null;
-            pendingPremove = null;
-            if (board) setBoardPosition(game.fen());
-            terminal = getTerminalResult();
-          }
+          valid = valid && candidate.fen() === packet.fen;
         }
-        if (terminal && ['white', 'black', 'draw'].includes(packet.winner) &&
+        if (valid) terminal = getTerminalResult(candidate);
+        if (valid && terminal && ['white', 'black', 'draw'].includes(packet.winner) &&
             packet.winner === terminal.winner) {
+          // Commit only after the entire replay, FEN and terminal winner agree.
+          cancelActiveBoardInteractions();
+          game = candidate;
+          currentPly = packet.history.length;
+          const moves = game.history({ verbose: true });
+          const last = moves.length ? moves[moves.length - 1] : null;
+          lastMove = last ? { from: last.from, to: last.to } : null;
+          selectedSquare = null;
+          pendingPremove = null;
+          if (board) setBoardPosition(game.fen(), false);
+          updateHighlights();
           applyFinalClockPacket(packet);
-          finishGame(packet.winner, safeText(packet.message, 300) || terminal.message, false, true);
+          finishGame(packet.winner, terminal.message, false, true, 'position-terminal');
         } else {
           sendPacket({ type: 'sync-request', gameId: gameId });
         }
@@ -2590,38 +2598,44 @@
         handleResumePacket(packet, true);
         break;
 
-      case 'resume-rejected':
+      case 'resume-rejected': {
         // A browser with no saved game has nothing to reconcile.
         if (!gameId) break;
         if (packet.gameId === gameId && packet.reason === 'game-ended' &&
             ['white', 'black', 'draw'].includes(packet.winner)) {
-          // Reconcile the final position before showing the result. A peer may
-          // have been offline for several moves when the other side finished.
-          if (Array.isArray(packet.history) && typeof packet.fen === 'string' &&
-              packet.history.length <= 600 && packet.currentPly === packet.history.length) {
-            const completed = new Chess();
-            let valid = true;
+          let candidate = null;
+          let valid = Array.isArray(packet.history) && typeof packet.fen === 'string' &&
+            packet.fen.length <= 120 && packet.history.length <= 600 &&
+            packet.currentPly === packet.history.length &&
+            isHistoryPrefix(game.history(), packet.history);
+          if (valid) {
+            candidate = new Chess();
             for (const san of packet.history) {
-              if (typeof san !== 'string' || san.length > 20 || !completed.move(san)) {
+              if (typeof san !== 'string' || san.length > 20 || !candidate.move(san)) {
                 valid = false;
                 break;
               }
             }
-            if (valid && completed.fen() === packet.fen &&
-                isHistoryPrefix(game.history(), packet.history)) {
-              cancelActiveBoardInteractions();
-              game = completed;
-              currentPly = packet.history.length;
-              const moves = game.history({ verbose: true });
-              const last = moves.length ? moves[moves.length - 1] : null;
-              lastMove = last ? { from: last.from, to: last.to } : null;
-              selectedSquare = null;
-              pendingPremove = null;
-              if (board) setBoardPosition(game.fen());
-            }
+            valid = valid && candidate.fen() === packet.fen;
           }
-          applyFinalClockPacket(packet);
-          finishGame(packet.winner, safeText(packet.message, 300) || 'This game has already ended.', false);
+          const terminal = valid ? getTerminalResult(candidate) : null;
+          if (valid && (!terminal || terminal.winner === packet.winner)) {
+            cancelActiveBoardInteractions();
+            game = candidate;
+            currentPly = packet.history.length;
+            const moves = game.history({ verbose: true });
+            const last = moves.length ? moves[moves.length - 1] : null;
+            lastMove = last ? { from: last.from, to: last.to } : null;
+            selectedSquare = null;
+            pendingPremove = null;
+            if (board) setBoardPosition(game.fen(), false);
+            updateHighlights();
+            applyFinalClockPacket(packet);
+            finishGame(packet.winner, getLocalResultMessage(packet.winner, terminal), false, true,
+              terminal ? 'position-terminal' : 'external');
+          } else {
+            sendPacket({ type: 'sync-request', gameId: gameId });
+          }
         } else {
           setConnectionStatus(
             'The other browser has a different saved game. Reconnect using the same match on both devices.',
@@ -2629,6 +2643,7 @@
           );
         }
         break;
+      }
 
       case 'chat': {
         if (packet.gameId !== gameId) break;
@@ -2645,7 +2660,7 @@
           if (drawOfferSent) {
             // Simultaneous offers are mutual agreement; both sides will accept.
             if (sendPacket({ type: 'draw-accept', gameId: gameId })) {
-              finishGame('draw', 'You both offered a draw. Good game!');
+              finishGame('draw', 'You both offered a draw. Good game!', false, false, 'draw-agreement');
               break;
             }
           }
@@ -2659,7 +2674,7 @@
 
       case 'draw-accept':
         if (gameStarted && !gameOver && packet.gameId === gameId && drawOfferSent) {
-          finishGame('draw', 'Draw agreed. Good game!');
+          finishGame('draw', 'Draw agreed. Good game!', false, false, 'draw-agreement');
         }
         break;
 
@@ -2674,7 +2689,7 @@
 
       case 'resign':
         if (gameStarted && !gameOver && packet.gameId === gameId) {
-          finishGame(myColour, 'Your friend resigned. You win this one!');
+          finishGame(myColour, 'Your friend resigned. You win this one!', false, false, 'resignation');
         }
         break;
 
@@ -2873,16 +2888,15 @@
     selectedSquare = null;
     if (!terminal) SoundFX.playMove(move, game.in_check());
     addChatMessage('Remote Chess', (opponentId || 'Your friend') + ' played ' + move.san + '.', 'system');
-    if (board) setBoardPosition(game.fen());
+    if (board) setBoardPosition(game.fen(), terminal ? false : true);
     updateHighlights();
 
     // The receiving client must also end the game directly from the applied
     // position, rather than relying on a secondary UI refresh to detect mate.
-    if (terminal) finishGame(terminal.winner, terminal.message, true, true);
+    if (terminal) finishGame(terminal.winner, terminal.message, false, true, 'position-terminal');
     else updateGameUi();
 
-    if (!gameOver) {
-      const stored = persistGameSession();
+    if (!gameOver) {      const stored = persistGameSession();
       if (!stored) console.warn('Move was applied but local recovery storage is unavailable.');
     }
     sendPacket({ type: 'move-ack', gameId: gameId, moveId: packet.moveId, ply: packet.ply });
@@ -3928,11 +3942,12 @@
     if (terminal) finishGame(terminal.winner, terminal.message, true, true);
   }
 
-  function getTerminalResult() {
-    const legalMoves = game.moves();
+  function getTerminalResult(position) {
+    const currentPosition = position || game;
+    const legalMoves = currentPosition.moves();
     if (legalMoves.length === 0) {
-      if (game.in_check()) {
-        const winner = game.turn() === 'w' ? 'black' : 'white';
+      if (currentPosition.in_check()) {
+        const winner = currentPosition.turn() === 'w' ? 'black' : 'white';
         return {
           winner: winner,
           message: winner === myColour ?
@@ -3942,16 +3957,32 @@
       }
       return { winner: 'draw', message: 'Stalemate. Neither side can make a legal move.' };
     }
-    if (game.insufficient_material()) {
+    if (currentPosition.insufficient_material()) {
       return { winner: 'draw', message: 'Not enough pieces left to force checkmate.' };
     }
-    if (game.in_threefold_repetition()) {
+    if (currentPosition.in_threefold_repetition()) {
       return { winner: 'draw', message: 'The same position appeared three times.' };
     }
-    if (game.in_draw()) {
+    if (currentPosition.in_draw()) {
       return { winner: 'draw', message: 'The game is drawn. Good game!' };
     }
     return null;
+  }
+
+  function getLocalResultMessage(winner, terminalResult) {
+    if (terminalResult) return terminalResult.message;
+    if (winner === 'draw') return 'The game ended in a draw. Good game!';
+    return winner === myColour ?
+      'Your friend ended the game. You win!' :
+      'The game has ended in your friend’s favour.';
+  }
+
+  function updatePromotionGlyphs() {
+    const glyphs = myColour === 'black' ? ['♛', '♜', '♝', '♞'] : ['♕', '♖', '♗', '♘'];
+    el.promotionPanel.querySelectorAll('[data-promotion]').forEach(function (button) {
+      const index = ['q', 'r', 'b', 'n'].indexOf(button.dataset.promotion);
+      if (index >= 0) button.textContent = glyphs[index];
+    });
   }
 
   function updateControlAvailability() {
@@ -3967,8 +3998,11 @@
     if (sendButton) sendButton.disabled = chatUnavailable;
   }
 
-  function finishGame(winner, message, notifyPeer, preserveFinalMove) {
+  function finishGame(winner, message, notifyPeer, preserveFinalMove, resultType) {
     if (gameOver) return;
+    const terminalResult = getTerminalResult();
+    resultType = resultType || (terminalResult ? 'position-terminal' : 'external');
+    message = safeText(message, 300) || getLocalResultMessage(winner, terminalResult);
 
     // Capture the precise remaining time, then freeze locally before any
     // networking, animation, or result-card work can leave the interval alive.
@@ -3982,8 +4016,8 @@
         type: 'game-end',
         gameId: gameId,
         winner: winner,
-        message: safeText(message, 300),
-        fen: game.fen(),
+        resultType: resultType,
+        message: safeText(message, 300),        fen: game.fen(),
         history: game.history(),
         currentPly: currentPly,
         timeControl: { minutes: selectedTimeControl.minutes, increment: selectedTimeControl.increment },
@@ -3992,7 +4026,7 @@
     }
     gameOver = true;
     gameStarted = false;
-    gameResult = { winner: winner, message: safeText(message, 300) };
+    gameResult = { winner: winner, message: safeText(message, 300), resultType: resultType };
     completedGameId = gameId || null;
     completedOpponentId = opponentId || null;
     // Keep this second stop as a defensive guard against any clock state
@@ -4000,6 +4034,8 @@
     GameClock.stop();
     GameClock.render();
     SoundFX.playGameOver();
+    stopHandshakeRetry();
+    clockAwaitingReconciliation = false;
     selectedSquare = null;
     pendingPremove = null;
     cancelActiveBoardInteractions();
@@ -4037,22 +4073,31 @@
     incomingRematchId = null;
     incomingRematchConfig = null;
     el.gameLayout.classList.add('game-over');
-    el.gameOverCard.hidden = false;
-    el.boardGameOverlay.hidden = false;
+    el.gameOverCard.hidden = true;
+    el.boardGameOverlay.hidden = true;
     el.viewBoardButton.hidden = false;
     el.showResultButton.hidden = true;
     el.abandonSavedGameButton.hidden = true;
+    if (el.gameOverIcon) el.gameOverIcon.textContent = winner === 'draw' ? '🤝' : (winner === myColour ? '🏆' : '♟');
     el.gameOverTitle.textContent = winner === 'draw' ? 'A friendly draw!' : (winner === myColour ? 'You did it!' : 'Good game!');
     el.gameOverMessage.textContent = message;
-    el.moveCount.textContent = 'Move ' + Math.max(1, Math.ceil(currentPly / 2));
+    el.moveCount.textContent = 'Game over';
     el.boardHint.textContent = 'That was a good game. Fancy another?';
     el.rematchButton.disabled = false;
     el.rematchStatus.textContent = '';
-    pingAndBounce(el.gameOverCard);
+    bounceElement(el.gameOverCard);
     renderMoveList();
     updateControlAvailability();
     updateHighlights();
     addChatMessage('Remote Chess', message, 'system');
+    if (gameOverOverlayTimer !== null) window.clearTimeout(gameOverOverlayTimer);
+    const finishedGameId = gameId;
+    gameOverOverlayTimer = window.setTimeout(function () {
+      gameOverOverlayTimer = null;
+      if (!gameOver || gameId !== finishedGameId) return;
+      el.gameOverCard.hidden = false;
+      el.boardGameOverlay.hidden = false;
+    }, 450);
   }
 
   // A lone king can never mate, and a single bishop or knight cannot mate a
@@ -4070,14 +4115,15 @@
     if (notifyPeer) sendPacket({ type: 'timeout', gameId: gameId, losingColor: losingColor });
 
     if (game.insufficient_material() || !canStillWinOnTime(losingColor === 'w' ? 'b' : 'w')) {
-      finishGame('draw', 'Time ran out, but there was not enough material to checkmate. It is a draw.');
+      finishGame('draw', 'Time ran out, but there was not enough material to checkmate. It is a draw.', false, false, 'timeout');
       return;
     }
 
     const winnerColor = losingColor === 'w' ? 'black' : 'white';
     finishGame(
       winnerColor,
-      winnerColor === myColour ? 'Your friend ran out of time. You win!' : 'You ran out of time. Your friend wins.'
+      winnerColor === myColour ? 'Your friend ran out of time. You win!' : 'You ran out of time. Your friend wins.',
+      false, false, 'timeout'
     );
   }
 
@@ -4137,7 +4183,7 @@
         !connection || !connection.open) return;
     if (!sendPacket({ type: 'draw-accept', gameId: gameId })) return;
     incomingDrawOffer = false;
-    finishGame('draw', 'Draw agreed. Good game!');
+    finishGame('draw', 'Draw agreed. Good game!', false, false, 'draw-agreement');
   }
 
   function declineDraw() {
@@ -4154,7 +4200,7 @@
     // confirm() pauses timers and network events, so validate everything again.
     if (!gameStarted || gameOver || !connection || !connection.open) return;
     if (!sendPacket({ type: 'resign', gameId: gameId })) return;
-    finishGame(otherColour(myColour), 'You resigned. Your friend wins this one.');
+    finishGame(otherColour(myColour), 'You resigned. Your friend wins this one.', false, false, 'resignation');
   }
 
   function makeRequestId(prefix) {
@@ -4296,6 +4342,10 @@
   function startRematch(requestId, assignedColour, timeControl) {
     if (!gameOver || requestId === lastRematchId ||
         !['white', 'black'].includes(assignedColour) || !normalizeTimeControl(timeControl)) return;
+    if (gameOverOverlayTimer !== null) {
+      window.clearTimeout(gameOverOverlayTimer);
+      gameOverOverlayTimer = null;
+    }
     lastRematchId = requestId;
     gameId = 'rematch-' + requestId;
     activeMatchToken = requestId;
@@ -4308,6 +4358,7 @@
     incomingRematchId = null;
     incomingRematchConfig = null;
     myColour = assignedColour;
+    updatePromotionGlyphs();
     selectedTimeControl = normalizeTimeControl(timeControl);
     cancelActiveBoardInteractions();
     game = new Chess();
