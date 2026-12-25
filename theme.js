@@ -4,7 +4,10 @@
   const root = document.documentElement;
   const buttons = Array.from(document.querySelectorAll('[data-theme-toggle]'));
   const media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-  let isDark = media ? media.matches : false;
+  let storedTheme = null;
+  try { storedTheme = window.localStorage.getItem('remoteChessTheme'); } catch (error) {}
+  let isDark = storedTheme === 'dark' ? true :
+    (storedTheme === 'light' ? false : (media ? media.matches : false));
 
   function renderTheme() {
     root.dataset.theme = isDark ? 'dark' : 'light';
@@ -20,6 +23,7 @@
   buttons.forEach(function (button) {
     button.addEventListener('click', function () {
       isDark = !isDark;
+      try { window.localStorage.setItem('remoteChessTheme', isDark ? 'dark' : 'light'); } catch (error) {}
       renderTheme();
     });
   });
