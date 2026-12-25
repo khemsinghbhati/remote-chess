@@ -532,6 +532,7 @@
 
     function start(initialState) {
       stopTimer();
+      if (gameOver) return false;
       if (!enabled) {
         remaining = { w: 0, b: 0 };
         activeColor = 'w';
@@ -561,6 +562,11 @@
     }
 
     function applyRemoteState(state) {
+      if (gameOver) {
+        stopTimer();
+        render();
+        return false;
+      }
       if (!enabled) return !!state && state.enabled === false;
       if (!isValidState(state)) return false;
       stopTimer();
@@ -1421,6 +1427,17 @@
 
   function showGameResult() {
     if (!gameOver) return;
+    el.boardGameOverlay.hidden = false;
+    el.showResultButton.hidden = true;
+  }
+
+  function presentGameOverCard() {
+    if (!gameOver) return;
+    if (gameOverOverlayTimer !== null) {
+      window.clearTimeout(gameOverOverlayTimer);
+      gameOverOverlayTimer = null;
+    }
+    el.gameOverCard.hidden = false;
     el.boardGameOverlay.hidden = false;
     el.showResultButton.hidden = true;
   }
@@ -2755,8 +2772,12 @@
       case 'game-end': {
         if (packet.gameId !== gameId) break;
         // The final move can reach us before this terminal packet and finish
-        // the game locally. Acknowledge that already-applied result as well.
+        // the game locally. Reassert the frozen clocks and visible result card,
+        // then acknowledge the already-applied result.
         if (gameOver) {
+          GameClock.stop();
+          GameClock.render();
+          presentGameOverCard();
           if (gameResult && gameResult.winner === packet.winner &&
               packet.currentPly === currentPly && packet.fen === game.fen() &&
               Array.isArray(packet.history) && packet.history.length === currentPly) {
@@ -3085,6 +3106,8 @@
 
     const terminal = getTerminalResult();
     if (terminal) {
+      // Freeze before processing any late clock synchronization or UI work.
+      GameClock.stop();
       storageRemove(GAME_SESSION_STORAGE_KEY);
       savedGameSession = null;
     }
@@ -4021,6 +4044,7 @@
     }
     const terminal = getTerminalResult();
     if (terminal) {
+      GameClock.stop();
       storageRemove(GAME_SESSION_STORAGE_KEY);
       savedGameSession = null;
     }
@@ -4242,7 +4266,14 @@
   }
 
   function finishGame(winner, message, notifyPeer, preserveFinalMove, resultType) {
-    if (gameOver) return;
+    if (gameOver) {
+      // A repeated terminal signal must never leave a clock running or a
+      // previously hidden result card hidden.
+      GameClock.stop();
+      GameClock.render();
+      presentGameOverCard();
+      return;
+    }
     const terminalResult = getTerminalResult();
     resultType = resultType || (terminalResult ? 'position-terminal' : 'external');
     message = safeText(message, 300) || getLocalResultMessage(winner, terminalResult);
@@ -4317,8 +4348,8 @@
     incomingRematchId = null;
     incomingRematchConfig = null;
     el.gameLayout.classList.add('game-over');
-    el.gameOverCard.hidden = true;
-    el.boardGameOverlay.hidden = true;
+    el.gameOverCard.hidden = false;
+    el.boardGameOverlay.hidden = false;
     el.viewBoardButton.hidden = false;
     el.showResultButton.hidden = true;
     el.abandonSavedGameButton.hidden = true;
@@ -4334,14 +4365,7 @@
     updateControlAvailability();
     updateHighlights();
     addChatMessage('Remote Chess', message, 'system');
-    if (gameOverOverlayTimer !== null) window.clearTimeout(gameOverOverlayTimer);
-    const finishedGameId = gameId;
-    gameOverOverlayTimer = window.setTimeout(function () {
-      gameOverOverlayTimer = null;
-      if (!gameOver || gameId !== finishedGameId) return;
-      el.gameOverCard.hidden = false;
-      el.boardGameOverlay.hidden = false;
-    }, 450);
+    presentGameOverCard();
   }
 
   // A lone king can never mate, and a single bishop or knight cannot mate a
