@@ -4194,7 +4194,7 @@
   }
 
   function updateHighlights() {
-    const squares = el.myBoard.querySelectorAll('.square-55d63');
+    const squares = Array.from(el.myBoard.querySelectorAll('.square-55d63'));
     squares.forEach(function (square) {
       square.classList.remove(
         'selected-square', 'last-move', 'in-check', 'premove-source',
@@ -4202,6 +4202,12 @@
         'square-hover-origin', 'square-hover-target', 'square-hover-capture'
       );
       square.removeAttribute('data-check-highlight');
+      // Clear the previous check tile's inline override before recalculating.
+      square.style.removeProperty('background-color');
+      square.style.removeProperty('background-image');
+      square.style.removeProperty('box-shadow');
+      square.style.removeProperty('outline');
+      square.style.removeProperty('outline-offset');
     });
 
     if (lastMove) {
@@ -4230,29 +4236,58 @@
       if (target) target.classList.add('premove-target');
     }
 
-    if (game.in_check()) {
+    // Paint the checked king after the board DOM has settled. Inline important
+    // styles deliberately outrank Chessboard.js square colours and last-move
+    // overlays, so a check tile remains visibly red on either board colour.
+    function paintCheckedKingSquare() {
+      const currentSquares = Array.from(el.myBoard.querySelectorAll('.square-55d63'));
+      currentSquares.forEach(function (square) {
+        square.classList.remove('in-check');
+        square.removeAttribute('data-check-highlight');
+        square.style.removeProperty('background-color');
+        square.style.removeProperty('background-image');
+        square.style.removeProperty('box-shadow');
+        square.style.removeProperty('outline');
+        square.style.removeProperty('outline-offset');
+      });
+      if (!game.in_check()) return;
+
       const rows = game.board();
-      for (let row = 0; row < rows.length; row += 1) {
-        let checkedKingFound = false;
+      let kingSquareName = null;
+      for (let row = 0; row < rows.length && !kingSquareName; row += 1) {
         for (let col = 0; col < rows[row].length; col += 1) {
           const piece = rows[row][col];
           if (piece && piece.type === 'k' && piece.color === game.turn()) {
-            const squareName = 'abcdefgh'.charAt(col) + String(8 - row);
-            // Prefer the square's coordinate class, with data-square as a
-            // fallback for board builds that expose coordinates as attributes.
-            const kingSquare = el.myBoard.querySelector('.square-' + squareName) ||
-              el.myBoard.querySelector('[data-square="' + squareName + '"]');
-            if (kingSquare) {
-              kingSquare.classList.add('in-check');
-              kingSquare.setAttribute('data-check-highlight', 'true');
-            }
-            checkedKingFound = true;
+            kingSquareName = 'abcdefgh'.charAt(col) + String(8 - row);
             break;
           }
         }
-        if (checkedKingFound) break;
       }
+      if (!kingSquareName) return;
+
+      const kingSquare = currentSquares.find(function (square) {
+        return square.classList.contains('square-' + kingSquareName) ||
+          square.getAttribute('data-square') === kingSquareName;
+      });
+      if (!kingSquare) {
+        console.warn('Could not find the rendered square for the checked king:', kingSquareName);
+        return;
+      }
+      kingSquare.classList.add('in-check');
+      kingSquare.setAttribute('data-check-highlight', 'true');
+      kingSquare.style.setProperty('background-color', '#e95e6a', 'important');
+      kingSquare.style.setProperty(
+        'background-image',
+        'linear-gradient(rgba(231, 72, 86, .88), rgba(231, 72, 86, .88))',
+        'important'
+      );
+      kingSquare.style.setProperty('box-shadow', 'inset 0 0 0 4px rgba(142, 24, 39, .94)', 'important');
+      kingSquare.style.setProperty('outline', '2px solid rgba(142, 24, 39, .9)', 'important');
+      kingSquare.style.setProperty('outline-offset', '-3px', 'important');
     }
+
+    paintCheckedKingSquare();
+    window.requestAnimationFrame(paintCheckedKingSquare);
   }
 
   function renderMoveList() {
