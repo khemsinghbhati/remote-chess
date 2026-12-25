@@ -1206,6 +1206,8 @@
 
     if (playerId > opponentId) {
       el.abandonSavedGameButton.hidden = false;
+      el.reconnectNowButton.hidden = false;
+      el.reconnectNowButton.disabled = false;
       setConnectionStatus('Your saved game is restored. Waiting for your friend to reconnect…', 'ready');
       el.boardHint.textContent = 'Waiting for your friend to reconnect. You can leave this saved game at any time.';
     } else {
@@ -1225,7 +1227,9 @@
     if (automaticReconnectTimer !== null) window.clearTimeout(automaticReconnectTimer);
     if (playerId > opponentId) {
       el.abandonSavedGameButton.hidden = false;
-      el.boardHint.textContent = 'Waiting for your friend to reconnect. You can leave this saved game at any time.';
+      el.reconnectNowButton.hidden = false;
+      el.reconnectNowButton.disabled = false;
+      el.boardHint.textContent = 'Waiting for your friend to reconnect. You can also reconnect manually.';
       return;
     }
     if (automaticReconnectAttempts >= MAX_AUTOMATIC_RECONNECT_ATTEMPTS) {
@@ -1406,6 +1410,24 @@
     showToast('The saved game was abandoned. You are back in your room.');
   }
 
+  function reconnectSavedGameNow() {
+    if (!gameId || !gameStarted || gameOver || !opponentId) return;
+    if (connection && connection.open) return;
+    if (!peer || !peer.open || peer.destroyed) {
+      showToast('The connection service is still reconnecting. Try again shortly.', 'error');
+      return;
+    }
+    el.reconnectNowButton.disabled = true;
+    el.reconnectNowButton.textContent = 'Connecting…';
+    connectToOpponent(opponentId);
+    window.setTimeout(function () {
+      if (!connection || connection.peer !== opponentId) {
+        el.reconnectNowButton.disabled = false;
+        el.reconnectNowButton.textContent = 'Reconnect now';
+      }
+    }, 1200);
+  }
+
   function resetRoomAndReturnHome() {
     if (isRoomResetting) return;
     if (!window.confirm(
@@ -1437,6 +1459,11 @@
     stopSessionPersistence();
     stopMoveRetryLoop();
     stopResumeRetryLoop();
+    stopHandshakeRetry();
+    if (peerReconnectTimer !== null) {
+      window.clearTimeout(peerReconnectTimer);
+      peerReconnectTimer = null;
+    }
 
     if (peerStartupTimer !== null) {
       window.clearTimeout(peerStartupTimer);
@@ -2167,6 +2194,7 @@
       didOpen = true;
       automaticReconnectAttempts = 0;
       el.abandonSavedGameButton.hidden = true;
+      el.reconnectNowButton.hidden = true;
       clearConnectionAttemptTimer();
       clearNativeFallbackWaitTimer();
       nativeFallbackPending = null;
@@ -2191,7 +2219,8 @@
         return;
       }
 
-      if (gameId && savedGameSession && savedGameSession.opponentId === opponentId) {
+      const hasLiveInMemoryMatch = !!(gameId && gameStarted && !gameOver && opponentId === conn.peer);
+      if (hasLiveInMemoryMatch || (gameId && savedGameSession && savedGameSession.opponentId === opponentId)) {
         gameSyncReady = false;
         setConnectedUi(true);
         showGameView();
@@ -2320,14 +2349,18 @@
         el.rematchSetupPanel.hidden = true;
         el.gameOverCard.hidden = false;
         el.rematchButton.hidden = false;
-        el.rematchButton.disabled = false;
-        el.rematchStatus.textContent = '';
+        el.rematchButton.disabled = true;
+        el.rematchStatus.textContent = 'Your friend disconnected. Reconnect before starting a rematch.';
       }
 
       if (gameId && gameStarted && !gameOver) {
         persistGameSession();
         showGameView();
         el.toConnectID.value = opponentId;
+        if (playerId > opponentId) {
+          el.reconnectNowButton.hidden = false;
+          el.reconnectNowButton.disabled = false;
+        }
       } else if (gameOver && gameId) {
         showGameView();
       } else {
@@ -4605,6 +4638,7 @@
   el.backToRoomButton.addEventListener('click', backToRoom);
   el.resetRoomButton.addEventListener('click', resetRoomAndReturnHome);
   el.abandonSavedGameButton.addEventListener('click', leaveSavedGame);
+  el.reconnectNowButton.addEventListener('click', reconnectSavedGameNow);
   el.sendRematchButton.addEventListener('click', sendRematchRequest);
   el.cancelRematchSetupButton.addEventListener('click', cancelRematchSetup);
   el.acceptChallengeButton.addEventListener('click', acceptIncomingChallenge);
@@ -4796,6 +4830,7 @@
       config: network.config
     });
 
+    let initialPeerOpenHandled = false;
     peerStartupTimer = window.setTimeout(function () {
       if (peer && !peer.open) {
         setConnectionStatus('The connection service is taking too long to respond. Check internet access and reload.', 'error');
@@ -4803,11 +4838,18 @@
     }, 15000);
 
     peer.on('open', function (id) {
-      if (isRoomResetting) return;
+      if (isRoomResetting || !peer || peer.destroyed) return;
+      if (peerReconnectTimer !== null) {
+        window.clearTimeout(peerReconnectTimer);
+        peerReconnectTimer = null;
+      }
+      peerReconnectAttempts = 0;
+      const initialPeerOpen = !initialPeerOpenHandled;
+      initialPeerOpenHandled = true;
       window.clearTimeout(peerStartupTimer);
       peerStartupTimer = null;
 
-      if (needsAutomaticPlayerId) {
+      if (initialPeerOpen && needsAutomaticPlayerId) {
         if (!/^[A-Za-z0-9]{1,12}$/.test(id)) {
           setConnectionStatus('The connection service returned an invalid player code. Please reload and try again.', 'error');
           try { peer.destroy(); } catch (error) {}
@@ -4823,7 +4865,10 @@
         } catch (error) {
           console.warn('Could not save the automatically assigned player code:', error);
         }
-        restoreSavedGame();
+        if (!savedGameRestoreAttempted) {
+          savedGameRestoreAttempted = true;
+          restoreSavedGame();
+        }
         initializeNativeSignaling();
       }
 
@@ -4838,8 +4883,9 @@
         // any challenge or in-flight data connection already being negotiated.
         return;
       }
-      if (gameId && gameStarted && !gameOver && savedGameSession && savedGameSession.opponentId) {
-        const savedOpponentId = savedGameSession.opponentId;
+      const savedOpponentId = savedGameSession && savedGameSession.opponentId ? savedGameSession.opponentId :
+        (gameId && gameStarted && !gameOver ? opponentId : '');
+      if (gameId && gameStarted && !gameOver && savedOpponentId) {
         el.toConnectID.value = savedOpponentId;
         if (playerId < savedOpponentId) {
           setConnectionStatus('Your saved game is ready. Reconnecting with ' + savedOpponentId + '…', 'ready');
@@ -4850,6 +4896,8 @@
           }, 350);
         } else {
           el.abandonSavedGameButton.hidden = false;
+          el.reconnectNowButton.hidden = false;
+          el.reconnectNowButton.disabled = false;
           setConnectionStatus('Your saved game is restored. Waiting for your friend to reconnect…', 'ready');
           el.boardHint.textContent = 'Waiting for your friend to reconnect. You can leave this saved game at any time.';
         }
@@ -4908,17 +4956,25 @@
     });
 
     peer.on('disconnected', function () {
+      if (isRoomResetting || !peer || peer.destroyed || peerReconnectTimer !== null) return;
       setConnectionStatus('Reconnecting to the connection service…');
-      try {
-        peer.reconnect();
-      } catch (error) {
-        console.error('Peer reconnect failed:', error);
-        setConnectionStatus('Could not reconnect. Reload this page to try again.', 'error');
-      }
+      const reconnectPeer = peer;
+      const delay = Math.min(1000 * Math.pow(2, peerReconnectAttempts), 15000);
+      peerReconnectAttempts += 1;
+      peerReconnectTimer = window.setTimeout(function () {
+        peerReconnectTimer = null;
+        if (isRoomResetting || peer !== reconnectPeer || !peer || peer.destroyed || peer.open) return;
+        try {
+          peer.reconnect();
+        } catch (error) {
+          console.error('Peer reconnect failed:', error);
+          setConnectionStatus('Could not reconnect. Reload this page to try again.', 'error');
+        }
+      }, delay);
     });
 
     peer.on('error', function (error) {
-      if (isRoomResetting) return;
+      if (isRoomResetting || !peer || peer.destroyed) return;
       console.error('PeerJS error:', error);
       if (!connection && !incomingChallenge && !pendingChallenge) {
         el.connectButton.disabled = false;
@@ -4984,6 +5040,7 @@
   // Returning players keep their saved code so friends and interrupted games
   // can find the same room. New players receive a unique ID from PeerServer.
   if (playerId) {
+    savedGameRestoreAttempted = true;
     restoreSavedGame();
     initializeNativeSignaling();
   }
@@ -4996,6 +5053,8 @@
   window.addEventListener('beforeunload', function () {
     persistGameSession();
     nativeSignalDisabled = true;
+    if (peerReconnectTimer !== null) window.clearTimeout(peerReconnectTimer);
+    peerReconnectTimer = null;
     if (nativeSignalReconnectTimer !== null) window.clearTimeout(nativeSignalReconnectTimer);
     if (nativeSignalHeartbeatTimer !== null) window.clearInterval(nativeSignalHeartbeatTimer);
     try { if (nativeSignalSocket) nativeSignalSocket.close(); } catch (error) {}
