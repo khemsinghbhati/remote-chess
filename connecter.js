@@ -18,8 +18,8 @@
     return;
   }
 
-  const zeroTraceToggleAtBoot = document.getElementById('zeroTraceMode');
-  let zeroTraceModeActive = zeroTraceToggleAtBoot ? zeroTraceToggleAtBoot.checked : true;
+  // Secure mode is unconditionally Zero-Trace: player IDs and match data are memory-only.
+  const zeroTraceModeActive = true;
   function isPrivateGameStorageKey(key) {
     return key === 'myID' || key === 'remoteChessFreshRoomCode' ||
       (typeof key === 'string' && key.indexOf('remoteChessGame:') === 0);
@@ -83,11 +83,11 @@
   const el = {
     playerID: document.getElementById('playerID'),
     matchPassphrase: document.getElementById('matchPassphrase'),
-    zeroTraceMode: document.getElementById('zeroTraceMode'),
     e2eeStatusBanner: document.getElementById('e2eeStatusBanner'),
     e2eeVerificationControls: document.getElementById('e2eeVerificationControls'),
     e2eeSafetyCode: document.getElementById('e2eeSafetyCode'),
     e2eeConfirmButton: document.getElementById('e2eeConfirmButton'),
+    e2eeCancelButton: document.getElementById('e2eeCancelButton'),
     copyIDButton: document.getElementById('copyIDButton'),
     timePresets: document.querySelectorAll('.preset-button[data-min]'),
     customTimeButton: document.getElementById('customTimeButton'),
@@ -826,7 +826,7 @@
       abortSecurityViolation('The local E2EE engine did not load.');
       return;
     }
-    setE2eeBanner('pending', 'Generating an ephemeral ECDH key. Waiting for the secure handshake…');
+    setE2eeBanner('pending', 'Establishing encrypted link…');
     e2eeInitPromise = window.ChessE2EE.createSession(passphrase).then(function (session) {
       if (generation !== e2eeGeneration || connection !== conn) {
         session.destroy();
@@ -898,16 +898,53 @@
     if (!e2eeVerified || !connection || !connection.open) return;
     const queued = e2eePendingPackets.splice(0, e2eePendingPackets.length);
     queued.forEach(function (packet) { queueEncryptedApplicationPacket(packet, connection); });
-    setE2eeBanner('verified', 'E2EE verified — AES-256-GCM is protecting all match messages.');
+    setE2eeBanner('verified', 'Verified & encrypted');
+  }
+
+  function resumeMatchAfterE2EE() {
+    if (!connection || !connection.open || !e2eeVerified) return;
+
+    if (gameOver && gameId && completedGameId === gameId &&
+        completedOpponentId === opponentId && gameResult) {
+      el.rematchButton.disabled = false;
+      el.rematchStatus.textContent = '';
+      setConnectionStatus('Connected securely.', 'success');
+      sendPacket({
+        type: 'resume-rejected',
+        gameId: gameId,
+        reason: 'game-ended',
+        winner: gameResult.winner,
+        resultType: gameResult.resultType || 'external',
+        message: gameResult.message,
+        fen: game.fen(),
+        history: game.history(),
+        currentPly: currentPly,
+        timeControl: { minutes: selectedTimeControl.minutes, increment: selectedTimeControl.increment },
+        clockState: GameClock.snapshot()
+      });
+      return;
+    }
+
+    if (gameId && gameStarted && !gameOver && opponentId === connection.peer) {
+      setConnectionStatus('Syncing board and clocks…', 'ready');
+      if (el.boardHint) el.boardHint.textContent = 'Syncing board and clocks…';
+      startResumeRetryLoop();
+      flushPendingMovePackets();
+      startMoveRetryLoop();
+      updateControlAvailability();
+    }
   }
 
   function completeE2EEVerification() {
     if (e2eeVerified || !e2eeLocalConfirmed || !e2eePeerConfirmed || !e2eePeerReady) return;
     e2eeVerified = true;
     if (el.matchPassphrase) el.matchPassphrase.value = '';
-    flushE2EEQueue();
-    updateControlAvailability();
+    if (el.e2eeVerificationControls) el.e2eeVerificationControls.hidden = true;
+    if (el.e2eeSafetyCode) el.e2eeSafetyCode.textContent = '----';
     if (el.e2eeConfirmButton) el.e2eeConfirmButton.disabled = true;
+    flushE2EEQueue();
+    resumeMatchAfterE2EE();
+    updateControlAvailability();
   }
 
   async function handleEncryptedTransport(conn, rawPacket) {
@@ -922,7 +959,7 @@
       e2eePeerHelloReceived = true;
       if (el.e2eeSafetyCode) el.e2eeSafetyCode.textContent = safetyCode;
       if (el.e2eeVerificationControls) el.e2eeVerificationControls.hidden = false;
-      setE2eeBanner('pending', 'Keys derived. Waiting for encrypted key confirmation from your friend; compare the safety code below.');
+      setE2eeBanner('pending', 'Compare the safety code with your friend.');
       await sendEncryptedHandshakePacket({ type: 'e2ee-ready' }, conn);
       return;
     }
@@ -945,7 +982,7 @@
       if (!e2eePeerHelloReceived || e2eePeerReady) throw new Error('Unexpected E2EE key confirmation');
       e2eePeerReady = true;
       if (el.e2eeConfirmButton) el.e2eeConfirmButton.disabled = false;
-      setE2eeBanner('pending', 'Passphrase matched. Compare the safety code with your friend, then confirm it below.');
+      setE2eeBanner('pending', 'Passphrase matched. Confirm safety code.');
       return;
     }
     if (packet.type === 'e2ee-confirm') {
@@ -1530,8 +1567,13 @@
         sendPacket({ type: 'state', gameId: gameId, snapshot: createGameSnapshot() });
       }
       if (status === 'terminal' || gameOver) {
+        const wasSynced = gameSyncReady;
         gameSyncReady = true;
         stopResumeRetryLoop();
+        if (!wasSynced) {
+          setConnectionStatus('Connected securely.', 'success');
+          addChatMessage('Remote Chess', 'Reconnected securely. Board and clocks synced.', 'system');
+        }
         updateControlAvailability();
         return;
       }
@@ -1549,8 +1591,13 @@
     if (!gameStarted && !gameOver && lastRematchId) {
       sendHandshakeWithRetry({ type: 'rematch-ready', protocol: 4, gameId: gameId, requestId: lastRematchId });
     }
+    const wasSynced = gameSyncReady;
     gameSyncReady = true;
     stopResumeRetryLoop();
+    if (!wasSynced) {
+      setConnectionStatus('Connected securely.', 'success');
+      addChatMessage('Remote Chess', 'Reconnected securely. Board and clocks synced.', 'system');
+    }
     flushPendingMovePackets();
     startMoveRetryLoop();
     if (gameStarted && !gameOver) {
@@ -1796,24 +1843,14 @@
 
   function backToRoom() {
     if (!gameOver) return;
-    const oldConnection = connection;
-    connection = null;
-    connectionRole = null;
+    closeActiveConnection(null);
     resetMatchForRoom();
-    if (oldConnection) {
-      try { oldConnection.close(); } catch (error) {}
-    }
   }
 
   function leaveSavedGame() {
-    const oldConnection = connection;
-    connection = null;
-    connectionRole = null;
+    closeActiveConnection(null);
     resetMatchForRoom();
-    if (oldConnection) {
-      try { oldConnection.close(); } catch (error) {}
-    }
-    showToast('The saved game was abandoned. You are back in your room.');
+    showToast('The game was left. You are back in your room.');
   }
 
   function reconnectSavedGameNow() {
@@ -1834,7 +1871,7 @@
     }, 1200);
   }
 
-  function resetRoomAndReturnHome() {
+  async function resetRoomAndReturnHome() {
     if (isRoomResetting) return;
     if (!window.confirm(
       'Reset this room, disconnect from your friend, generate a new player code, and return to the home screen?'
@@ -1851,11 +1888,10 @@
     const oldPeer = peer;
     matchPassphraseInMemory = '';
 
-    // Notify an active opponent before disconnecting so their saved match is
-    // cleared too; this is a room reset, not a resignation or a chess result.
-    if (oldConnection && oldConnection.open && gameId) {
-      sendPacket({ type: 'room-reset', gameId: gameId });
-    }
+    // Stop retransmission loops, then finish the encrypted room-reset packet
+    // before the connection and E2EE session are cleared.
+    const roomResetPacket = oldConnection && oldConnection.open && gameId ?
+      { type: 'room-reset', gameId: gameId } : null;
 
     gameStarted = false;
     gameOver = true;
@@ -1889,10 +1925,11 @@
       nativeSignalHeartbeatTimer = null;
     }
 
-    // Detach global references before closing transports so their close
-    // callbacks cannot restart recovery for the room being abandoned.
-    connection = null;
-    connectionRole = null;
+    // Complete the final encrypted notification before tearing down the peer.
+    await closeActiveConnection(roomResetPacket);
+
+    // Detach peer references before closing signaling so its callbacks cannot
+    // restart recovery for the room being abandoned.
     peer = null;
     nativeSignalDisabled = true;
     nativeSignalReady = false;
@@ -1921,7 +1958,6 @@
     }
 
     window.setTimeout(function () {
-      try { if (oldConnection) oldConnection.close(); } catch (error) {}
       nativeConnections.forEach(function (nativeConnection) {
         try { nativeConnection.close(); } catch (error) {}
       });
@@ -2490,6 +2526,10 @@
     connection = null;
     connectionRole = null;
     gameSyncReady = false;
+    stopMoveRetryLoop();
+    stopResumeRetryLoop();
+    stopHandshakeRetry();
+    resetE2EETransport(false);
     pendingChallenge = null;
     incomingChallenge = null;
     updatePreGameControls();
@@ -2513,6 +2553,11 @@
   }
 
   function attachConnection(conn, role) {
+    if (gameId && gameStarted && !gameOver) {
+      gameSyncReady = false;
+      stopResumeRetryLoop();
+      stopMoveRetryLoop();
+    }
     if (connection && connection !== conn && connection.open) {
       if (gameId && opponentId === conn.peer) {
         const staleConnection = connection;
@@ -2531,7 +2576,7 @@
     opponentId = conn.peer || '';
     beginE2EEHandshake(conn);
     attachPeerConnectionDiagnostics(conn);
-    setConnectionStatus('Testing local-network and internet routes to ' + opponentId + '…');
+    setConnectionStatus('Connecting…');
 
     let didOpen = false;
     let transportRecoveryTimer = null;
@@ -2623,41 +2668,22 @@
       nativeFallbackPending = null;
       if (gameOver && gameId && completedGameId === gameId &&
           completedOpponentId && completedOpponentId === opponentId && gameResult) {
-        setConnectedUi(true);
         showGameView();
-        el.rematchButton.disabled = false;
-        el.rematchStatus.textContent = '';
-        setConnectionStatus('Your previous game has already ended. Sharing the final result…', 'ready');
-        sendPacket({
-          type: 'resume-rejected',
-          gameId: gameId,
-          reason: 'game-ended',
-          winner: gameResult.winner,
-          resultType: gameResult.resultType || 'external',
-          message: gameResult.message,
-          fen: game.fen(),
-          history: game.history(),
-          currentPly: currentPly,
-          timeControl: { minutes: selectedTimeControl.minutes, increment: selectedTimeControl.increment },
-          clockState: GameClock.snapshot()
-        });
+        el.rematchButton.disabled = true;
+        el.rematchStatus.textContent = 'Confirm the safety code before reconnecting.';
+        setConnectionStatus('Verify the safety code to reconnect securely.', 'ready');
         updateControlAvailability();
         return;
       }
 
       const hasLiveInMemoryMatch = !!(gameId && gameStarted && !gameOver && opponentId === conn.peer);
-      if (hasLiveInMemoryMatch || (gameId && savedGameSession && savedGameSession.opponentId === opponentId)) {
+      if (hasLiveInMemoryMatch) {
         gameSyncReady = false;
-        setConnectedUi(true);
+        stopResumeRetryLoop();
+        stopMoveRetryLoop();
         showGameView();
-        setConnectionStatus('Reconnected. Synchronising the saved board and clocks…', 'ready');
-        startResumeRetryLoop();
-        if (!gameStarted && !gameOver && lastRematchId) {
-          sendHandshakeWithRetry({ type: 'rematch-ready', protocol: 4, gameId: gameId, requestId: lastRematchId });
-        }
-        flushPendingMovePackets();
-        startMoveRetryLoop();
-        if (gameStarted && !gameOver) startSessionPersistence();
+        setConnectionStatus('Reconnected — verify the safety code to resume.', 'ready');
+        el.boardHint.textContent = 'Confirm the safety code to unlock the board.';
         updateControlAvailability();
         return;
       }
@@ -2762,7 +2788,7 @@
       if (securityFailure) matchPassphraseInMemory = '';
       resetE2EETransport(!!securityFailure);
       if (securityFailure) setE2eeBanner('error', 'Connection terminated: ' + securityFailure);
-      else setE2eeBanner('idle', 'Disconnected — session keys wiped from memory.');
+      else setE2eeBanner('idle', 'Connection lost. Reconnecting…');
       cancelActiveBoardInteractions();
       if (!didOpen && !conn.isNativeFallback) {
         startNativeFallbackFromConnection(conn, 'PeerJS data connection closed before opening');
@@ -2773,6 +2799,7 @@
       connectionRole = null;
       gameSyncReady = false;
       stopResumeRetryLoop();
+      stopMoveRetryLoop();
       stopHandshakeRetry();
       if (el.reconnectNowButton) {
         el.reconnectNowButton.disabled = false;
@@ -2910,16 +2937,9 @@
     switch (packet.type) {
       case 'room-reset': {
         if (packet.gameId && packet.gameId === gameId) {
-          const resetConnection = connection;
-          connection = null;
-          connectionRole = null;
+          closeActiveConnection(null);
           resetMatchForRoom();
-          setConnectionStatus('Your friend reset their room. Your saved game has been cleared.', 'error');
-          if (resetConnection) {
-            window.setTimeout(function () {
-              try { resetConnection.close(); } catch (error) {}
-            }, 0);
-          }
+          setConnectionStatus('Your friend reset their room. The match has ended.', 'error');
         }
         break;
       }
@@ -3004,15 +3024,12 @@
           clearConnectionAttemptTimer();
           pendingChallenge = null;
           updatePreGameControls();
-          const rejectedConnection = connection;
-          connection = null;
-          connectionRole = null;
           el.connectButton.disabled = false;
           setConnectionStatus('Your friend declined the challenge.', 'error');
           showConnectView();
           opponentId = '';
           pingAndBounce(el.connectButton);
-          if (rejectedConnection) rejectedConnection.close();
+          closeActiveConnection(null);
         }
         break;
 
@@ -3573,7 +3590,8 @@
   }
 
   function isBoardInteractive() {
-    return !!gameId && gameSyncReady && !!connection && connection.open && gameStarted && !gameOver;
+    return !!gameId && gameSyncReady && e2eeVerified &&
+      !!connection && connection.open && gameStarted && !gameOver;
   }
 
   function isPlayersTurn() {
@@ -4661,7 +4679,7 @@
   }
 
   function updateControlAvailability() {
-    const connected = !!connection && connection.open;
+    const connected = !!connection && connection.open && e2eeVerified;
     el.promotionPanel.querySelectorAll('[data-promotion]').forEach(function (button) {
       button.disabled = !isBoardInteractive();
     });
@@ -4935,22 +4953,61 @@
     }
   }
 
+  function closeActiveConnection(finalPacket) {
+    const activeConn = connection;
+    const sendPromise = activeConn && activeConn.open && e2eeVerified ?
+      (finalPacket ? queueEncryptedApplicationPacket(finalPacket, activeConn) : e2eeSendChain) :
+      Promise.resolve();
+
+    return Promise.resolve(sendPromise).catch(function (error) {
+      console.warn('Could not finish the final encrypted packet:', error);
+    }).then(function () {
+      if (connection === activeConn) {
+        stopMoveRetryLoop();
+        stopResumeRetryLoop();
+        stopHandshakeRetry();
+        gameSyncReady = false;
+        resetE2EETransport(false);
+        connection = null;
+        connectionRole = null;
+      }
+      if (activeConn) {
+        if (activeConn.isNativeFallback) nativeConnections.delete(activeConn.nativeConnectionId);
+        try { activeConn.close(); } catch (error) {
+          console.warn('Could not close the active connection:', error);
+        }
+      }
+    });
+  }
+
+  function cancelE2EEVerification() {
+    closeActiveConnection(null).then(function () {
+      setE2eeBanner('idle', 'Passphrase required to connect.');
+      setConnectionStatus('Disconnected.', 'ready');
+      if (gameId && gameStarted && !gameOver) {
+        showGameView();
+        el.reconnectNowButton.hidden = false;
+        el.reconnectNowButton.disabled = false;
+        el.boardHint.textContent = 'Disconnected. Reconnect to resume.';
+      } else {
+        showConnectView();
+      }
+      updateControlAvailability();
+    });
+  }
+
   function declineIncomingChallenge() {
     if (!incomingChallenge || !connection) return;
     const challenge = incomingChallenge;
-    const declinedConnection = connection;
-    sendPacket({ type: 'challenge-rejected', challengeId: challenge.id });
     incomingChallenge = null;
     updatePreGameControls();
-    connection = null;
-    connectionRole = null;
     opponentId = '';
     el.incomingChallengePrompt.hidden = true;
     el.connectButton.disabled = false;
     showConnectView();
     setConnectionStatus('You declined the challenge.', 'error');
     bounceElement(el.connectButton);
-    declinedConnection.close();
+    closeActiveConnection({ type: 'challenge-rejected', challengeId: challenge.id });
   }
 
   function requestRematch() {
@@ -5304,19 +5361,8 @@
   if (el.e2eeConfirmButton) {
     el.e2eeConfirmButton.addEventListener('click', confirmE2EESafetyCode);
   }
-  if (el.zeroTraceMode) {
-    el.zeroTraceMode.addEventListener('change', function () {
-      zeroTraceModeActive = el.zeroTraceMode.checked;
-      if (zeroTraceModeActive) {
-        clearZeroTraceStorageArtifacts();
-        savedGameSession = null;
-        setConnectionStatus('Zero-Trace Mode is active. Player IDs and games are not saved to local storage.', 'ready');
-      } else {
-        if (playerId) storageSet('myID', playerId);
-        if (gameStarted && !gameOver) persistGameSession();
-        setConnectionStatus('Local recovery is enabled. Your player ID and active game can be saved in this browser.', 'ready');
-      }
-    });
+  if (el.e2eeCancelButton) {
+    el.e2eeCancelButton.addEventListener('click', cancelE2EEVerification);
   }
 
   // ICE automatically checks local host candidates and server-reflexive
@@ -5412,7 +5458,7 @@
         (route.localCandidate === 'host' && route.remoteCandidate === 'host' ?
           'Connected directly over your local network.' :
           'Connected directly peer-to-peer.');
-      setConnectionStatus(routeMessage, 'success');
+      console.info('Remote Chess route selected:', routeMessage);
     } catch (error) {
       console.debug('Could not inspect the selected ICE route:', error.message);
     }
@@ -5634,8 +5680,7 @@
           connection = null;
           connectionRole = null;
           try { staleOutgoing.close(); } catch (error) {}
-        } else if (gameId && opponentId === conn.peer &&
-                   (connection.open || connection.isNativeFallback)) {
+        } else if (gameId && opponentId === conn.peer && gameStarted && !gameOver) {
           const staleConnection = connection;
           connection = null;
           connectionRole = null;
