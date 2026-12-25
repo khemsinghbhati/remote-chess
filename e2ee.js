@@ -37,15 +37,21 @@
     return window.btoa(binary);
   }
 
-  function fromBase64(value) {
-    if (typeof value !== 'string' || value.length > 256) {
-      throw new Error('Invalid ECDH public key encoding');
+  function fromBase64(value, maxLength) {
+    const limit = typeof maxLength === 'number' ? maxLength : 200000;
+    if (typeof value !== 'string' || value.length === 0 || value.length > limit) {
+      throw new Error('Invalid or oversized Base64 value');
     }
     const binary = window.atob(value);
     const bytes = new Uint8Array(binary.length);
     for (let index = 0; index < binary.length; index += 1) {
       bytes[index] = binary.charCodeAt(index);
     }
+    return bytes;
+  }
+
+  function fromPublicKeyBase64(value) {
+    const bytes = fromBase64(value, 256);
     if (bytes.length !== 65 || bytes[0] !== 4) {
       throw new Error('Invalid P-256 public key');
     }
@@ -118,7 +124,7 @@
         if (destroyed) throw new Error('E2EE session destroyed');
         if (sendKey || receiveKey) throw new Error('Duplicate ECDH handshake rejected');
 
-        const peerPublicBytes = fromBase64(peerPublicKeyBase64);
+        const peerPublicBytes = fromPublicKeyBase64(peerPublicKeyBase64);
         const order = compareBytes(publicKeyBytes, peerPublicBytes);
         if (order === 0) throw new Error('Peer public key matches this browser');
         const peerPublicKey = await window.crypto.subtle.importKey(
