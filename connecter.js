@@ -2291,7 +2291,7 @@
         setConnectionStatus('Reconnected. Synchronising the saved board and clocks…', 'ready');
         startResumeRetryLoop();
         if (!gameStarted && !gameOver && lastRematchId) {
-          sendPacket({ type: 'rematch-ready', protocol: 4, gameId: gameId, requestId: lastRematchId });
+          sendHandshakeWithRetry({ type: 'rematch-ready', protocol: 4, gameId: gameId, requestId: lastRematchId });
         }
         flushPendingMovePackets();
         startMoveRetryLoop();
@@ -4404,7 +4404,7 @@
     updatePreGameControls();
     setConnectedUi(true);
     bounceElement(el.youStrip);
-    if (!sendPacket({ type: 'ready', protocol: 4, matchToken: activeMatchToken })) {
+    if (!sendHandshakeWithRetry({ type: 'ready', protocol: 4, matchToken: activeMatchToken })) {
       failPendingConnection(connection, 'The game handshake could not be completed.');
     }
   }
