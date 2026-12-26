@@ -3,6 +3,8 @@ name: Build and deploy Remote Chess
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - documentation.pdf
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -18,6 +20,13 @@ jobs:
   build-and-deploy:
     name: Validate, build documentation and publish the root site
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Check out main
         uses: actions/checkout@v4
@@ -47,7 +56,7 @@ jobs:
 
       - name: Check mode routing
         run: |
-          grep -Fq 'roomLink.href = secure ? '\\''connect.html'\\'' : '\\''casual/connect.html'\\'';' landing.js
+          grep -Fq "roomLink.href = secure ? 'connect.html' : 'casual/connect.html';" landing.js
           grep -Fq 'id="matchPassphrase"' connect.html
           ! grep -Fq 'id="matchPassphrase"' casual/connect.html
 
