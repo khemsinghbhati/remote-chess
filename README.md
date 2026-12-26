@@ -8,7 +8,7 @@ Remote Chess lets two people play in their browsers with live clocks, move histo
 
 ## Choose your mode
 
-Both players must use the same mode. The selector is hosted at the site root: Secure opens the encrypted room there, while Casual opens the saved-game room under `/casual/`. Both modes are published by one GitHub Pages deployment. On the hosted site, Casual opens the standard room and Secure opens the dedicated Security-branch room.
+Both players must use the same mode. The selector is hosted at the site root: Secure opens the encrypted room at `/connect.html`, while Casual opens the saved-game room directly at `/casual/connect.html`. Both modes are published by one GitHub Pages deployment; there is no separate Security-branch sub-site or Casual landing page.
 
 | | Casual | Secure |
 | --- | --- | --- |
