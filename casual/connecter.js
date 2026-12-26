@@ -18,14 +18,43 @@
     return;
   }
 
+  const CASUAL_STORAGE_PREFIX = 'remoteChessCasual:';
+
+  function casualStorageKey(key) {
+    return CASUAL_STORAGE_PREFIX + key;
+  }
+
+  function migrateLegacyCasualStorage() {
+    try {
+      const legacyKeys = ['myID', 'remoteChessFreshRoomCode', 'remoteChessMuted'];
+      for (let index = 0; index < window.localStorage.length; index += 1) {
+        const key = window.localStorage.key(index);
+        if (key && key.indexOf('remoteChessGame:') === 0) legacyKeys.push(key);
+      }
+      legacyKeys.forEach(function (oldKey) {
+        const value = window.localStorage.getItem(oldKey);
+        if (value === null) return;
+        const newKey = casualStorageKey(oldKey);
+        if (window.localStorage.getItem(newKey) === null) {
+          window.localStorage.setItem(newKey, value);
+        }
+        window.localStorage.removeItem(oldKey);
+      });
+    } catch (error) {
+      console.warn('Could not migrate older Casual browser data:', error);
+    }
+  }
+
+  migrateLegacyCasualStorage();
+
   function storageGet(key) {
-    try { return window.localStorage.getItem(key); } catch (error) { return null; }
+    try { return window.localStorage.getItem(casualStorageKey(key)); } catch (error) { return null; }
   }
   function storageSet(key, value) {
-    try { window.localStorage.setItem(key, value); return true; } catch (error) { return false; }
+    try { window.localStorage.setItem(casualStorageKey(key), value); return true; } catch (error) { return false; }
   }
   function storageRemove(key) {
-    try { window.localStorage.removeItem(key); return true; } catch (error) { return false; }
+    try { window.localStorage.removeItem(casualStorageKey(key)); return true; } catch (error) { return false; }
   }
 
   let playerId = (storageGet('myID') || '').trim();
