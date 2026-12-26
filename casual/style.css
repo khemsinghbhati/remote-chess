@@ -693,3 +693,219 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   outline: 3px solid rgba(125, 55, 68, .95);
   outline-offset: -4px;
 }
+
+
+/* Casual mode theme support. The same preference is shared with the mode selector. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #edf4ee;
+  --muted: #adbbb1;
+  --cream: #0c1510;
+  --paper: #17231c;
+  --line: #30473a;
+  --sage: #294334;
+  --sage-deep: #b3dcbc;
+  --green: #78c38d;
+  --green-dark: #9ad9a8;
+  --rose: #432f38;
+  --rose-deep: #efa9b7;
+  --butter: #403923;
+  --lilac: #342e43;
+  --shadow: 0 20px 58px rgba(0, 0, 0, .34);
+  --soft-shadow: 0 9px 28px rgba(0, 0, 0, .25);
+}
+:root[data-theme="dark"] html { background: var(--cream); }
+:root[data-theme="dark"] body,
+:root[data-theme="dark"] .landing-page,
+:root[data-theme="dark"] .app-page {
+  color: var(--ink);
+  background:
+    radial-gradient(circle at 7% 3%, rgba(73, 142, 91, .18), transparent 28rem),
+    radial-gradient(circle at 100% 92%, rgba(104, 75, 97, .16), transparent 26rem),
+    var(--cream);
+}
+:root[data-theme="dark"] .join-card,
+:root[data-theme="dark"] .card,
+:root[data-theme="dark"] .connection-pill,
+:root[data-theme="dark"] .board-overlay-panel,
+:root[data-theme="dark"] .help-card {
+  color: var(--ink);
+  background: #17251d;
+  border-color: #30473a;
+  box-shadow: var(--soft-shadow);
+}
+:root[data-theme="dark"] .app-header,
+:root[data-theme="dark"] .player-code-card,
+:root[data-theme="dark"] .time-setup-card,
+:root[data-theme="dark"] .prompt-card,
+:root[data-theme="dark"] .rematch-setup-panel,
+:root[data-theme="dark"] .custom-time-fields,
+:root[data-theme="dark"] .chat-log,
+:root[data-theme="dark"] .move-list {
+  color: var(--ink);
+  background: #1b2b22;
+  border-color: #344d3e;
+}
+:root[data-theme="dark"] .time-setup-card {
+  background: linear-gradient(135deg, #20382a, #1a2a21);
+  border-color: #3d6149;
+}
+:root[data-theme="dark"] .hero-description,
+:root[data-theme="dark"] .automatic-code-copy,
+:root[data-theme="dark"] .fresh-room-code-help,
+:root[data-theme="dark"] .privacy-note,
+:root[data-theme="dark"] .connect-intro p,
+:root[data-theme="dark"] .join-card label,
+:root[data-theme="dark"] .connect-form label,
+:root[data-theme="dark"] .colour-choice label,
+:root[data-theme="dark"] .field-help,
+:root[data-theme="dark"] .time-setup-footer,
+:root[data-theme="dark"] .board-foot,
+:root[data-theme="dark"] .hero-footnote,
+:root[data-theme="dark"] .landing-footer,
+:root[data-theme="dark"] .app-footer,
+:root[data-theme="dark"] .game-over-card p,
+:root[data-theme="dark"] .player-details span {
+  color: var(--muted);
+}
+:root[data-theme="dark"] .small-label,
+:root[data-theme="dark"] .automatic-code-title,
+:root[data-theme="dark"] .time-setup-heading h2,
+:root[data-theme="dark"] .card-heading h2,
+:root[data-theme="dark"] .moves-heading h2,
+:root[data-theme="dark"] .game-over-card > strong {
+  color: var(--ink);
+}
+:root[data-theme="dark"] .input-row input,
+:root[data-theme="dark"] .chat-form input,
+:root[data-theme="dark"] .colour-select,
+:root[data-theme="dark"] .custom-time-fields input {
+  color: var(--ink);
+  background: #101b14;
+  border-color: #3b5143;
+}
+:root[data-theme="dark"] .input-row input::placeholder,
+:root[data-theme="dark"] .chat-form input::placeholder {
+  color: #819087;
+}
+:root[data-theme="dark"] .input-row input:focus,
+:root[data-theme="dark"] .chat-form input:focus,
+:root[data-theme="dark"] .colour-select:focus,
+:root[data-theme="dark"] .custom-time-fields input:focus {
+  border-color: #82c997;
+  box-shadow: 0 0 0 3px rgba(130, 201, 151, .16);
+}
+:root[data-theme="dark"] .button-primary {
+  color: #0d1a11;
+  background: #80cb94;
+  box-shadow: 0 7px 20px rgba(77, 157, 98, .2);
+}
+:root[data-theme="dark"] .button-primary:hover:not(:disabled) { background: #98dba8; }
+:root[data-theme="dark"] .button-soft {
+  color: #d5f0db;
+  background: #294736;
+}
+:root[data-theme="dark"] .button-soft:hover:not(:disabled) { background: #355a43; }
+:root[data-theme="dark"] .button-quiet {
+  color: #dce8df;
+  background: #26372d;
+}
+:root[data-theme="dark"] .button-quiet:hover:not(:disabled) { background: #31483a; }
+:root[data-theme="dark"] .button-danger-quiet {
+  color: #ffbdc5;
+  background: #452c32;
+}
+:root[data-theme="dark"] .button-danger-quiet:hover:not(:disabled) { background: #57343c; }
+:root[data-theme="dark"] .preset-button {
+  color: #d0ded4;
+  border-color: #3a5042;
+  background: #16231b;
+}
+:root[data-theme="dark"] .preset-button.active {
+  color: #e2f7e6;
+  border-color: #80bf91;
+  background: #2b4935;
+  box-shadow: 0 0 0 2px rgba(128, 191, 145, .12);
+}
+:root[data-theme="dark"] .chess-clock {
+  color: #e0ebe3;
+  border-color: #405848;
+  background: #26392d;
+}
+:root[data-theme="dark"] .chess-clock.active-turn {
+  color: #effff1;
+  border-color: #86c99a;
+  background: #2c5138;
+  box-shadow: 0 0 0 2px rgba(134, 201, 154, .14);
+}
+:root[data-theme="dark"] .chess-clock.low-time:not(.disabled-clock) {
+  color: #ffdce0;
+  border-color: #b96b76;
+  background: #512e36;
+}
+:root[data-theme="dark"] .chess-clock.disabled-clock { color: #aebbb2; background: #202d25; }
+:root[data-theme="dark"] .chat-message { color: #e0eae3; background: #2b3a31; }
+:root[data-theme="dark"] .chat-message.mine { color: #e4f7e8; background: #2b4a36; }
+:root[data-theme="dark"] .chat-message.system { color: #b6c3ba; }
+:root[data-theme="dark"] .move-cell { color: #e0eae3; }
+:root[data-theme="dark"] .move-cell.last-move {
+  color: #e0efff;
+  background: #29445a;
+  box-shadow: inset 0 0 0 1px #5c88a8;
+}
+:root[data-theme="dark"] .game-over-card {
+  background: linear-gradient(135deg, #243d2d, #382d35);
+  border: 1px solid #4b654f;
+}
+:root[data-theme="dark"] .board-game-overlay { background: rgba(3, 9, 5, .64); }
+:root[data-theme="dark"] .board-overlay-panel {
+  border-color: #45614e;
+  background: rgba(22, 35, 27, .98);
+}
+:root[data-theme="dark"] .board-overlay-panel .rematch-setup-panel { background: #1b2b22; }
+:root[data-theme="dark"] #myBoard .white-1e1d7 { background-color: #c7d7ca; }
+:root[data-theme="dark"] #myBoard .black-3c85d { background-color: #557b64; }
+:root[data-theme="dark"] #myBoard .square-55d63.last-move {
+  background-image: linear-gradient(rgba(91, 160, 221, .47), rgba(91, 160, 221, .47));
+  box-shadow: inset 0 0 0 2px rgba(155, 205, 245, .82);
+}
+:root[data-theme="dark"] #myBoard .square-55d63.in-check,
+:root[data-theme="dark"] #myBoard .square-55d63[data-check-highlight="true"] {
+  background-color: #e95e6a !important;
+  background-image: linear-gradient(rgba(231, 72, 86, .9), rgba(231, 72, 86, .9)) !important;
+}
+:root[data-theme="dark"] .mini-board {
+  border-color: #26342c;
+  background: #202b25;
+}
+:root[data-theme="dark"] .mini-board span { color: #d7e5da; background: #35443b; }
+:root[data-theme="dark"] .mini-board span:nth-child(8n+1),
+:root[data-theme="dark"] .mini-board span:nth-child(8n+3),
+:root[data-theme="dark"] .mini-board span:nth-child(8n+6),
+:root[data-theme="dark"] .mini-board span:nth-child(8n+8) { background: #53685c; }
+:root[data-theme="dark"] .hero-art::before { background: #26372c; }
+:root[data-theme="dark"] .floating-note {
+  color: #d4dfd7;
+  border-color: #405247;
+  background: rgba(27, 39, 33, .95);
+}
+:root[data-theme="dark"] .art-caption { color: #aebbb2; }
+:root[data-theme="dark"] .brand-mark { color: #d4e8d8; }
+:root[data-theme="dark"] .help-item {
+  color: var(--ink);
+  border-color: #344d3e;
+  background: #26342c;
+}
+:root[data-theme="dark"] .help-item h2 { color: var(--ink); }
+:root[data-theme="dark"] .help-item p { color: var(--muted); }
+:root[data-theme="dark"] .help-note {
+  color: #dbc8ab;
+  border-color: #76613c;
+  background: #3c3428;
+}
+:root[data-theme="dark"] .help-wrap .app-header {
+  background: transparent;
+  border-color: #30473a;
+  box-shadow: none;
+}
+.theme-toggle { white-space: nowrap; }

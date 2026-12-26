@@ -1721,7 +1721,7 @@
       nativeConnections.clear();
       try { if (oldSignalSocket) oldSignalSocket.close(); } catch (error) {}
       try { if (oldPeer) oldPeer.destroy(); } catch (error) {}
-      window.location.assign('index.html');
+      window.location.assign('../index.html');
     }, oldConnection && oldConnection.open ? 180 : 0);
   }
 
