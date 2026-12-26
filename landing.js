@@ -6,6 +6,32 @@
   var roomModePrivacyNote = document.getElementById('roomModePrivacyNote');
   var modeInputs = document.querySelectorAll('input[name="roomMode"]');
   var freshCode = '';
+  var CASUAL_STORAGE_PREFIX = 'remoteChessCasual:';
+
+  // Preserve any saved game from the previous Casual build before Secure
+  // mode's memory-only cleanup runs. Casual data now has its own key namespace.
+  function migrateLegacyCasualStorage() {
+    try {
+      var legacyKeys = ['myID', 'remoteChessFreshRoomCode', 'remoteChessMuted'];
+      for (var index = 0; index < window.localStorage.length; index += 1) {
+        var key = window.localStorage.key(index);
+        if (key && key.indexOf('remoteChessGame:') === 0) legacyKeys.push(key);
+      }
+      legacyKeys.forEach(function (oldKey) {
+        var value = window.localStorage.getItem(oldKey);
+        if (value === null) return;
+        var newKey = CASUAL_STORAGE_PREFIX + oldKey;
+        if (window.localStorage.getItem(newKey) === null) {
+          window.localStorage.setItem(newKey, value);
+        }
+        window.localStorage.removeItem(oldKey);
+      });
+    } catch (error) {
+      // Storage may be unavailable in private or restricted browser contexts.
+    }
+  }
+
+  migrateLegacyCasualStorage();
 
   function selectedMode() {
     var selected = document.querySelector('input[name="roomMode"]:checked');
@@ -32,7 +58,7 @@
   }
 
   try {
-    freshCode = window.localStorage.getItem('remoteChessFreshRoomCode') || '';
+    freshCode = window.localStorage.getItem(CASUAL_STORAGE_PREFIX + 'remoteChessFreshRoomCode') || '';
   } catch (error) {
     freshCode = '';
   }
