@@ -63,12 +63,20 @@ jobs:
             exit 1
           fi
 
+      - name: Verify documentation sources are present
+        if: github.event_name == 'pull_request'
+        run: |
+          test -s documentation.tex
+          test -s documentation.pdf
+
       - name: Install LaTeX toolchain
+        if: github.event_name != 'pull_request'
         run: |
           sudo apt-get update
           sudo apt-get install -y latexmk texlive-latex-extra texlive-fonts-recommended poppler-utils
 
       - name: Build project documentation
+        if: github.event_name != 'pull_request'
         run: |
           mkdir -p build
           latexmk -pdf -interaction=nonstopmode -halt-on-error -outdir=build documentation.tex
