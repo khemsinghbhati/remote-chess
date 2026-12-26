@@ -52,8 +52,9 @@ jobs:
           grep -Fq 'id="matchPassphrase"' connect.html
           ! grep -Fq 'id="matchPassphrase"' casual/connect.html
           grep -Fq '../vendor/peerjs.min.js' casual/connect.html
-          grep -Fq "remoteChessCasual:' + key" casual/connecter.js
-          grep -Fq "remoteChessCasual:'" landing.js
+          grep -Fq "const CASUAL_STORAGE_PREFIX = 'remoteChessCasual:';" casual/connecter.js
+          grep -Fq 'return CASUAL_STORAGE_PREFIX + key;' casual/connecter.js
+          grep -Fq "var CASUAL_STORAGE_PREFIX = 'remoteChessCasual:';" landing.js
 
       - name: Check local script and stylesheet assets
         run: |
