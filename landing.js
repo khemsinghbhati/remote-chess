@@ -16,9 +16,9 @@
     var secure = selectedMode() === 'secure';
 
     if (roomLink) {
-      // The Security preview lives at /remote-chess/security/. Casual uses
-      // the production implementation at /remote-chess/, Secure stays here.
-      roomLink.href = secure ? 'connect.html' : '../connect.html';
+      // Secure runs at the site root. Casual remains a saved-game app
+      // under /casual so the two storage policies stay separate.
+      roomLink.href = secure ? 'connect.html' : 'casual/connect.html';
       roomLink.textContent = secure ? 'Open Secure room →' : 'Open Casual room →';
     }
 

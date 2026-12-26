@@ -4,11 +4,11 @@
 
 Remote Chess lets two people play in their browsers with live clocks, move history, chat, annotations, premoves and rematches. No account or desktop installation is required.
 
-[**Open Remote Chess**](https://khemsinghbhati.github.io/remote-chess/security/) and choose the experience that suits the match.
+[**Open Remote Chess**](https://khemsinghbhati.github.io/remote-chess/) and choose the experience that suits the match.
 
 ## Choose your mode
 
-Both players must use the same mode. On the hosted site, Casual opens the standard room and Secure opens the dedicated Security-branch room.
+Both players must use the same mode. The selector is hosted at the site root: Secure opens the encrypted room there, while Casual opens the saved-game room under `/casual/`. Both modes are published by one GitHub Pages deployment. On the hosted site, Casual opens the standard room and Secure opens the dedicated Security-branch room.
 
 | | Casual | Secure |
 | --- | --- | --- |

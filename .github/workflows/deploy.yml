@@ -1,4 +1,4 @@
-name: Deploy to GitHub Pages
+name: Build and deploy Remote Chess
 
 on:
   push:
@@ -7,44 +7,105 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: remote-chess-github-pages
+  cancel-in-progress: false
+
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  validate:
-    name: Validate JavaScript
+  build-and-deploy:
+    name: Validate, build documentation and publish the root site
     runs-on: ubuntu-latest
     steps:
-      - name: Check out repository
+      - name: Check out main
         uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
       - name: Check JavaScript syntax
-        run: node --check connecter.js
+        run: |
+          node --check connecter.js
+          node --check e2ee.js
+          node --check theme.js
+          node --check landing.js
+          node --check casual/connecter.js
+          node --check tests/e2ee-smoke-test.cjs
+          node --check tests/security-regression-check.cjs
 
-  deploy:
-    name: Publish GitHub Pages
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: validate
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
+      - name: Test E2EE key exchange and packet protection
+        run: node tests/e2ee-smoke-test.cjs
+
+      - name: Check security lifecycle regression guards
+        run: node tests/security-regression-check.cjs
+
+      - name: Check mode routing
+        run: |
+          grep -Fq 'roomLink.href = secure ? '\\''connect.html'\\'' : '\\''casual/connect.html'\\'';' landing.js
+          grep -Fq 'id="matchPassphrase"' connect.html
+          ! grep -Fq 'id="matchPassphrase"' casual/connect.html
+
+      - name: Check local script and stylesheet assets
+        run: |
+          if grep -Ein '(src|href)="https?://' index.html connect.html help.html casual/index.html casual/connect.html casual/help.html; then
+            echo "Unexpected remote script or stylesheet URL found."
+            exit 1
+          fi
+
+      - name: Install LaTeX toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y latexmk texlive-latex-extra texlive-fonts-recommended poppler-utils
+
+      - name: Build project documentation
+        run: |
+          mkdir -p build
+          latexmk -pdf -interaction=nonstopmode -halt-on-error -outdir=build documentation.tex
+          cp build/documentation.pdf documentation.pdf
+          pdfinfo documentation.pdf | head -15
+          pdftotext documentation.pdf - | grep -q "Choose a mode"
+
+      - name: Commit regenerated PDF on main when needed
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          if ! git diff --quiet -- documentation.pdf; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add documentation.pdf
+            git commit -m "docs: regenerate project guide PDF"
+            git push origin HEAD:main
+          else
+            echo "Documentation PDF is already up to date."
+          fi
+
+      - name: Verify root-only Pages layout
+        run: |
+          mkdir -p dist
+          rsync -a --exclude='.git/' --exclude='.github/' --exclude='build/' --exclude='dist/' --exclude='tests/' ./ dist/
+          test -f dist/index.html
+          test -f dist/connect.html
+          test -f dist/documentation.pdf
+          test -f dist/casual/connect.html
+          test ! -d dist/security
+          echo "The root site contains both modes. No Security sub-site is assembled."
 
       - name: Configure GitHub Pages
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/configure-pages@v5
 
-      - name: Upload static site
+      - name: Upload Pages artifact
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: dist
 
       - name: Deploy to GitHub Pages
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         id: deployment
         uses: actions/deploy-pages@v4
