@@ -1631,7 +1631,7 @@
   function resetRoomAndReturnHome() {
     if (isRoomResetting) return;
     if (!window.confirm(
-      'Reset this room, disconnect from your friend, generate a new player code, and return to the home screen?'
+      'Reset this room, disconnect from your friend, generate a new player code, and return to mode selection?'
     )) return;
 
     isRoomResetting = true;
@@ -1721,7 +1721,7 @@
       nativeConnections.clear();
       try { if (oldSignalSocket) oldSignalSocket.close(); } catch (error) {}
       try { if (oldPeer) oldPeer.destroy(); } catch (error) {}
-      window.location.assign('../index.html');
+      window.location.assign('../index.html#mode-selector');
     }, oldConnection && oldConnection.open ? 180 : 0);
   }
 

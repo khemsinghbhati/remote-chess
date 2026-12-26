@@ -8,7 +8,7 @@
   <title>Remote Chess — Your chess room</title>
   
   <link rel="stylesheet" href="../vendor/chessboard-1.0.0.css">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=20261226">
   <script src="../vendor/jquery.min.js"></script>
   <script src="../vendor/chessboard-1.0.0.js"></script>
   <script src="../vendor/chess.min.js"></script>
@@ -17,7 +17,7 @@
 <body class="app-page">
   <div class="app-shell">
     <header class="app-header">
-      <a class="brand" href="../index.html" aria-label="Remote Chess home">
+      <a class="brand" href="../index.html#mode-selector" aria-label="Remote Chess home">
         <span class="brand-mark" aria-hidden="true">♞</span>
         <span>remote<span class="brand-soft">chess</span></span>
       </a>
@@ -26,9 +26,9 @@
         <a class="text-link" href="help.html">Help</a>
         <button class="button button-quiet button-small theme-toggle" type="button" data-theme-toggle aria-pressed="false">☾ Dark mode</button>
         <button class="button button-danger-quiet button-small action-feedback" id="resetRoomButton" type="button"
-                title="Disconnect, generate a new player code, and return home"
-                aria-label="Reset connection, generate a new player code, and return home">↻ Reset room</button>
-        <a class="button button-quiet button-small" href="../index.html">Home</a>
+                title="Disconnect, generate a new player code, and return to the mode selector"
+                aria-label="Reset connection, generate a new player code, and return to the mode selector">↻ Reset room</button>
+        <a class="button button-quiet button-small" href="../index.html#mode-selector">Home</a>
       </div>
     </header>
 
@@ -273,7 +273,7 @@
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="../theme.js"></script>
+  <script src="../theme.js?v=20261226"></script>
   <script src="connecter.js"></script>
 </body>
 </html>

@@ -35,12 +35,16 @@ jobs:
           node --check casual/connecter.js
           node --check tests/e2ee-smoke-test.cjs
           node --check tests/security-regression-check.cjs
+          node --check tests/mode-navigation-theme-check.cjs
 
       - name: Test E2EE key exchange and packet protection
         run: node tests/e2ee-smoke-test.cjs
 
       - name: Check security lifecycle regression guards
         run: node tests/security-regression-check.cjs
+
+      - name: Check mode navigation and Casual theme
+        run: node tests/mode-navigation-theme-check.cjs
 
       - name: Check both mode routes and storage boundaries
         run: |
@@ -52,18 +56,19 @@ jobs:
           grep -Fq 'return CASUAL_STORAGE_PREFIX + key;' casual/connecter.js
           grep -Fq "var CASUAL_STORAGE_PREFIX = 'remoteChessCasual:';" landing.js
           grep -Fq 'name="roomMode"' index.html
-          grep -Fq 'href="../index.html">Home</a>' casual/connect.html
-          grep -Fq "window.location.assign('../index.html');" casual/connecter.js
-          grep -Fq 'href="../index.html"' casual/index.html casual/help.html
+          grep -Fq 'href="../index.html#mode-selector">Home</a>' casual/connect.html
+          grep -Fq "window.location.assign('../index.html#mode-selector');" casual/connecter.js
+          grep -Fq 'href="../index.html#mode-selector"' casual/connect.html casual/help.html
           grep -Fq 'data-theme-toggle' casual/connect.html
-          grep -Fq 'data-theme-toggle' casual/index.html
+          test ! -e casual/index.html
           grep -Fq 'data-theme-toggle' casual/help.html
-          grep -Fq '<script src="../theme.js"></script>' casual/connect.html casual/index.html casual/help.html
+          grep -Fq '<script src="../theme.js?v=20261226"></script>' casual/connect.html casual/help.html
+          grep -Fq 'href="style.css?v=20261226"' casual/connect.html casual/help.html
           grep -Fq ':root[data-theme="dark"]' casual/style.css
 
       - name: Check local script and stylesheet assets
         run: |
-          if grep -Ein '(src|href)="https?://' index.html connect.html help.html casual/index.html casual/connect.html casual/help.html; then
+          if grep -Ein '(src|href)="https?://' index.html connect.html help.html casual/connect.html casual/help.html; then
             echo "Unexpected remote script or stylesheet URL found."
             exit 1
           fi
@@ -110,6 +115,7 @@ jobs:
           test -f dist/connect.html
           test -f dist/documentation.pdf
           test -f dist/casual/connect.html
+          test ! -e dist/casual/index.html
           test ! -d dist/security
           echo "The root site contains both modes. No Security sub-site is assembled."
 
