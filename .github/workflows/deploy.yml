@@ -68,10 +68,12 @@ jobs:
 
       - name: Check local script and stylesheet assets
         run: |
-          if grep -Ein '(src|href)="https?://' index.html connect.html help.html casual/connect.html casual/help.html; then
+          if grep -Ein '<script[^>]+src="https?://|<link[^>]+href="https?://' index.html connect.html help.html casual/connect.html casual/help.html; then
             echo "Unexpected remote script or stylesheet URL found."
             exit 1
           fi
+          grep -Fq 'frame-src https://github.com;' index.html
+          grep -Fq 'src="https://github.com/sponsors/khemsinghbhati/button"' index.html
 
       - name: Verify documentation sources are present
         if: github.event_name == 'pull_request'
