@@ -51,6 +51,15 @@ jobs:
           grep -Fq "const CASUAL_STORAGE_PREFIX = 'remoteChessCasual:';" casual/connecter.js
           grep -Fq 'return CASUAL_STORAGE_PREFIX + key;' casual/connecter.js
           grep -Fq "var CASUAL_STORAGE_PREFIX = 'remoteChessCasual:';" landing.js
+          grep -Fq 'name="roomMode"' index.html
+          grep -Fq 'href="../index.html">Home</a>' casual/connect.html
+          grep -Fq "window.location.assign('../index.html');" casual/connecter.js
+          grep -Fq 'href="../index.html"' casual/index.html casual/help.html
+          grep -Fq 'data-theme-toggle' casual/connect.html
+          grep -Fq 'data-theme-toggle' casual/index.html
+          grep -Fq 'data-theme-toggle' casual/help.html
+          grep -Fq '<script src="../theme.js"></script>' casual/connect.html casual/index.html casual/help.html
+          grep -Fq ':root[data-theme="dark"]' casual/style.css
 
       - name: Check local script and stylesheet assets
         run: |
