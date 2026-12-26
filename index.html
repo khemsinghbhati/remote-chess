@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
-  <meta name="theme-color" content="#f8f5ed">
-  <meta name="description" content="A cozy little place to play chess with a friend.">
-  <title>Remote Chess — A little game, a little joy</title>
+  <meta name="theme-color" content="#f5f7f2">
+  <meta name="description" content="Play chess online with live clocks, chat and rematches. Choose convenient Casual play or end-to-end encrypted Secure play.">
+  <title>Remote Chess - Play your way</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="landing-page">
@@ -20,19 +20,19 @@
         <span>remote<span class="brand-soft">chess</span></span>
       </a>
       <div class="header-actions">
-        <a class="text-link" href="help.html">Need a little help? <span aria-hidden="true">↗</span></a>
-        <button class="button button-quiet button-small theme-toggle" type="button" data-theme-toggle aria-pressed="false">☾ Dark mode</button>
+        <a class="text-link" href="help.html">Help &amp; security</a>
+        <button class="button button-quiet button-small theme-toggle" type="button" data-theme-toggle aria-pressed="false">Dark mode</button>
       </div>
     </header>
 
     <section class="hero">
       <div class="hero-copy">
-        <div class="eyebrow"><span class="eyebrow-dot"></span> YOUR LITTLE CHESS CORNER</div>
-        <h1>Chess is better<br>with a <span class="heading-highlight">friend.</span></h1>
-        <p class="hero-description">A cozy place for a thoughtful game, a friendly rematch, and a little bit of friendly rivalry.</p>
+        <div class="eyebrow"><span class="eyebrow-dot"></span> CHESS, ON YOUR TERMS</div>
+        <h1>Play chess<br><span class="heading-highlight">your way.</span></h1>
+        <p class="hero-description">A complete chess room for two browsers: live clocks, move history, chat and rematches. No account or installation required.</p>
 
         <div class="join-card automatic-room-card">
-          <p class="automatic-code-title">Choose your room type</p>
+          <p class="automatic-code-title">Choose your experience</p>
           <fieldset class="room-mode-selector">
             <legend class="visually-hidden">Choose Casual or Secure mode</legend>
             <div class="room-mode-options">
@@ -40,14 +40,14 @@
                 <input type="radio" name="roomMode" value="casual" checked>
                 <span class="room-mode-option-copy">
                   <strong>Casual</strong>
-                  <span>Standard chess. Saves your code and game in this browser.</span>
+                  <span>Quick setup, saved player code and browser game recovery.</span>
                 </span>
               </label>
               <label class="room-mode-option">
                 <input type="radio" name="roomMode" value="secure">
                 <span class="room-mode-option-copy">
                   <strong>Secure</strong>
-                  <span>End-to-end encrypted, memory-only. <strong>Do not reload or close this tab while playing; your match will be lost.</strong></span>
+                  <span>End-to-end encrypted, memory-only match for private training. Keep the tab open; reload recovery is not available.</span>
                 </span>
               </label>
             </div>
@@ -56,41 +56,41 @@
             <div>
               <span class="small-label">YOUR NEW PLAYER CODE</span>
               <strong id="freshRoomCode"></strong>
-              <p class="fresh-room-code-help">Your previous room has been reset. This new code will be used when you open your chess room.</p>
+              <p class="fresh-room-code-help">Your previous room was reset. Share this new code with your opponent.</p>
             </div>
             <button class="button button-soft button-small" id="copyFreshRoomCodeButton" type="button">Copy code</button>
           </div>
           <a class="button button-primary button-full" id="openSelectedRoomButton" href="../connect.html">Open Casual room <span aria-hidden="true">→</span></a>
-          <p class="privacy-note" id="roomModePrivacyNote"><span aria-hidden="true">✦</span> Share your generated player code with a friend to connect.</p>
+          <p class="privacy-note" id="roomModePrivacyNote"><span aria-hidden="true">✦</span> Both players should choose the same mode.</p>
         </div>
 
         <div class="hero-footnote">
           <span class="mini-avatars" aria-hidden="true"><i>♙</i><i>♘</i><i>♗</i></span>
-          <span>Two players. One board. Lots of possibilities.</span>
+          <span>Live play. Clear controls. Your choice of privacy.</span>
         </div>
       </div>
 
-      <div class="hero-art" aria-label="Illustration of a small pastel chessboard">
+      <div class="hero-art" aria-label="Illustration of a chessboard">
         <div class="art-sparkle sparkle-a" aria-hidden="true">✦</div>
         <div class="art-sparkle sparkle-b" aria-hidden="true">✧</div>
         <div class="art-cloud cloud-a" aria-hidden="true"></div>
         <div class="art-cloud cloud-b" aria-hidden="true"></div>
-        <div class="floating-note note-top"><span>♡</span> good luck!</div>
+        <div class="floating-note note-top"><span>♟</span> your next move</div>
         <div class="mini-board" aria-hidden="true">
           <span>♜</span><span></span><span>♝</span><span></span>
           <span></span><span>♟</span><span></span><span>♟</span>
           <span>♙</span><span></span><span>♙</span><span></span>
           <span></span><span>♘</span><span></span><span>♖</span>
         </div>
-        <div class="floating-note note-bottom"><span>☘</span> take your time</div>
-        <div class="art-caption">A little strategy<br>goes a long way.</div>
+        <div class="floating-note note-bottom"><span>↗</span> plan ahead</div>
+        <div class="art-caption">One board.<br>Two perspectives.</div>
       </div>
     </section>
 
     <footer class="landing-footer">
-      <span>Made for friends who love a good game.</span>
-      <span class="footer-heart" aria-hidden="true">♥</span>
-      <span>Play fair. Have fun.</span>
+      <span>Browser-based chess for friendly games and serious practice.</span>
+      <span class="footer-heart" aria-hidden="true">♞</span>
+      <span>No account. No installation.</span>
     </footer>
   </main>
 

@@ -1,0 +1,299 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[a4paper,margin=24mm,headheight=15pt]{geometry}
+\usepackage[table]{xcolor}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{lastpage}
+\usepackage[most]{tcolorbox}
+\usepackage{xurl}
+\usepackage{hyperref}
+
+\definecolor{Ink}{HTML}{24352B}
+\definecolor{Muted}{HTML}{617168}
+\definecolor{Forest}{HTML}{376B49}
+\definecolor{Leaf}{HTML}{EAF4EB}
+\definecolor{Mist}{HTML}{F3F6F2}
+\definecolor{Gold}{HTML}{FFF4D9}
+\definecolor{Line}{HTML}{D7E2D8}
+\hypersetup{
+  colorlinks=true,
+  linkcolor=Forest,
+  urlcolor=Forest,
+  citecolor=Forest,
+  pdftitle={Remote Chess - Player and Technical Guide},
+  pdfauthor={Remote Chess Project},
+  pdfsubject={Gameplay, Secure mode, privacy, networking and development}
+}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\setlist[itemize]{leftmargin=18pt,itemsep=3pt,topsep=4pt}
+\setlist[enumerate]{leftmargin=20pt,itemsep=4pt,topsep=4pt}
+\titleformat{\section}{\Large\bfseries\color{Ink}}{\thesection}{0.7em}{}
+\titleformat{\subsection}{\large\bfseries\color{Forest}}{\thesubsection}{0.7em}{}
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small\color{Muted}Remote Chess}
+\rhead{\small\color{Muted}Player and technical guide}
+\cfoot{\small\color{Muted}Page \thepage\ of \pageref{LastPage}}
+\renewcommand{\headrulewidth}{0.3pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{Line}\leaders\hrule height \headrulewidth\hfill}}
+
+\newtcolorbox{noteBox}[1][]{
+  colback=Leaf,colframe=Line,arc=2mm,boxrule=0.6pt,
+  left=3mm,right=3mm,top=2mm,bottom=2mm,#1
+}
+\newtcolorbox{warningBox}[1][]{
+  colback=Gold,colframe=Line,arc=2mm,boxrule=0.6pt,
+  left=3mm,right=3mm,top=2mm,bottom=2mm,#1
+}
+
+\begin{document}
+\begin{titlepage}
+  \centering
+  \vspace*{24mm}
+  {\color{Forest}\Huge\bfseries Remote Chess\par}
+  \vspace{5mm}
+  {\color{Ink}\LARGE Player and Technical Guide\par}
+  \vspace{8mm}
+  {\large Two browsers. One chess match. Two ways to play.\par}
+  \vspace{18mm}
+  \begin{tcolorbox}[width=0.88\textwidth,colback=Mist,colframe=Line,arc=3mm,boxrule=0.7pt]
+    \centering
+    \large
+    \textbf{Casual} for continuity and convenience\\[3mm]
+    \textbf{Secure} for end-to-end encrypted, memory-only training games
+  \end{tcolorbox}
+  \vfill
+  {\large Gameplay, privacy boundaries, encryption design, networking, and development checks\par}
+  \vspace{6mm}
+  {\color{Muted}\small Prepared for the Remote Chess Security branch\par}
+  \vspace{5mm}
+  \href{https://khemsinghbhati.github.io/remote-chess/security/}{Open Remote Chess}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+\section{Overview}
+
+Remote Chess is a browser-based chess room for two people. It includes legal chess movement, clocks, move history, chat, board annotations, premoves, draw offers, resignation, and rematches. Players do not need to create an account or install a desktop application.
+
+The home page offers two modes. Both players must choose the same mode for a match.
+
+\begin{noteBox}
+\textbf{Choose the mode before you invite your opponent.}
+Casual prioritizes game continuity. Secure prioritizes application-level encryption and keeping match state in the active page's memory.
+\end{noteBox}
+
+\section{Choose a mode}
+
+\subsection{Casual mode}
+
+Casual mode is intended for friendly games and regular opponents. The browser can store the player code and an unfinished game locally. This supports returning to the same room and restoring a game after a reload or temporary interruption.
+
+Casual mode is the convenient default when local recovery is more valuable than keeping a recoverable match out of browser storage. It does not require a shared passphrase or a manual safety-code comparison.
+
+\subsection{Secure mode}
+
+Secure mode is intended for privacy-conscious games, opening preparation, and focused training. It adds application-level encryption to the WebRTC data channel and keeps player identity and match state in the active tab's memory rather than writing a recoverable game to local browser storage.
+
+\begin{warningBox}
+\textbf{Secure mode has no reload recovery.}
+Keep the room tab open until the match is over. Reloading the page, closing the tab, or closing the browser destroys the in-memory match state. Temporary network interruptions can be retried while the tab remains open, but the players must verify the new safety code before play resumes.
+\end{warningBox}
+
+\subsection{Mode comparison}
+
+\renewcommand{\arraystretch}{1.35}
+\begin{tabularx}{\textwidth}{>{\bfseries}p{0.2\textwidth}XX}
+\toprule
+ & Casual & Secure \\
+\midrule
+Typical use & Friends, family, regular play & Private training and preparation \\
+Transport & WebRTC data channel & WebRTC plus application-level encryption \\
+Local match state & Player code and unfinished game can be saved & Match state remains in active page memory \\
+Reload recovery & Supported in the same browser & Not supported \\
+Reconnection & Recovery and retry are supported & Reconnect in the same tab; verify the fresh safety code \\
+Additional setup & None & Shared passphrase and safety-code confirmation \\
+\bottomrule
+\end{tabularx}
+
+\section{Starting a game}
+
+\begin{enumerate}
+  \item Open the home page and choose Casual or Secure.
+  \item Open the room. The room displays your player code.
+  \item Share that code with your opponent through a channel you both trust.
+  \item Enter the opponent's code and select Connect.
+  \item Accept the incoming challenge on the other browser.
+  \item Choose a preferred colour and time control. Available presets include common blitz and rapid settings, a custom clock, and an untimed game.
+\end{enumerate}
+
+The clocks start only after the challenge and game-start handshake complete.
+
+\subsection{Secure-mode connection steps}
+
+\begin{enumerate}
+  \item Agree on a unique passphrase through a separate trusted channel. Use at least 12 characters; a longer randomly generated phrase is preferable.
+  \item Both players enter exactly the same phrase before connecting.
+  \item Wait for the safety-code prompt on both devices.
+  \item Compare the complete displayed code through a separate trusted channel, such as a voice call.
+  \item Confirm only when every digit matches on both screens. Game traffic remains locked until both peers confirm.
+\end{enumerate}
+
+If the codes differ, do not confirm. Disconnect and establish a new connection. If a mismatch persists, stop using the session.
+
+\section{Playing and using the board}
+
+\subsection{Moves and selection}
+
+On a desktop browser, pieces can be dragged to legal squares. Players can also select a piece and then select a destination. On touch screens, tap a piece and then its destination. Illegal moves are rejected by the chess rules engine.
+
+The board indicates legal destinations with light-green dots. Captures have a distinct capture highlight. The last move is highlighted, and the king in check receives a separate warning highlight.
+
+\subsection{Clocks and colours}
+
+Players can choose White, Black, or Random before a game. Time controls include presets and a custom setting with a starting time and per-move increment. An untimed game is also available.
+
+The clock state is synchronized with game packets and reconciled when a connection resumes. A clock reaching zero is handled by the game result logic, subject to chess rules for whether the opponent can deliver checkmate.
+
+\subsection{Move history, chat and annotations}
+
+The side panel lists moves as they are played. Chat supports short text messages. Secure mode encrypts chat packets in the same application-level transport as the chess packets.
+
+Players can mark squares and draw arrows to discuss a position. Draw offers, resignation, and rematch requests are available from the controls. A rematch can use new time and colour settings.
+
+\section{Secure-mode cryptographic design}
+
+Secure mode adds an application encryption layer. It is separate from WebRTC's underlying transport protection.
+
+\subsection{Key agreement and derivation}
+
+The current implementation uses the browser Web Crypto API:
+
+\begin{itemize}
+  \item \textbf{Ephemeral P-256 ECDH} establishes fresh shared key material between the two browsers.
+  \item \textbf{PBKDF2-HMAC-SHA-256} uses 600,000 iterations when deriving material from the shared passphrase.
+  \item \textbf{HKDF-SHA-256} derives separate directional encryption keys.
+  \item \textbf{AES-256-GCM} encrypts and authenticates application packets.
+\end{itemize}
+
+The ECDH hello exchange carries ephemeral public keys. Normal application packets are not released until the peers complete the encrypted readiness exchange, compare the safety code, and both confirm it.
+
+\subsection{Packet sequencing}
+
+Encrypted packets include a direction-specific sequence number and authenticated context. The receiver checks the expected sequence to reject replayed, duplicated, or out-of-order traffic. Authentication failures terminate the connection rather than treating modified ciphertext as valid application data.
+
+\subsection{Safety code}
+
+The safety code is derived from the fresh key-exchange transcript. The code is intended to be compared out-of-band: each player should read the code from their own screen and compare it with the other player's display. The code is not a substitute for the passphrase, and it should not be confirmed when the values differ.
+
+A fresh encrypted session after reconnection produces a fresh verification step. Players must compare and confirm again before resuming.
+
+\section{Privacy boundaries and limitations}
+
+The Secure mode's memory-only behavior describes how this application handles player codes and match state. It is not a promise of total anonymity, forensic erasure, or invisibility to network infrastructure.
+
+\begin{itemize}
+  \item The browser, operating system, hosting provider, PeerJS signaling service, and STUN/TURN infrastructure may process or retain connection metadata such as network addresses, timing, and routing information.
+  \item End-to-end encryption protects application payloads. It does not hide the players' network addresses, who is connecting, or when a connection is active.
+  \item The opponent receives the live board and can independently record moves, take screenshots, or retain notes.
+  \item Secure mode is not an anti-cheat system. It cannot prevent screen recording, external analysis engines, or other forms of cheating.
+  \item A browser or operating system may retain information outside this application's storage controls.
+  \item Theme and sound preferences may be stored locally even though Secure-mode match state is not.
+\end{itemize}
+
+The project has not been represented as independently security-audited or formally certified. Players should use a unique passphrase, compare safety codes carefully, and avoid sensitive use cases that require audited or regulated security guarantees.
+
+\section{Reconnection and recovery}
+
+\subsection{Casual mode}
+
+Use the same browser profile and room. Casual mode can restore the player code and an unfinished game from browser-local state. Recovery is not guaranteed if the browser's site data is cleared, private browsing is used, or storage is unavailable.
+
+\subsection{Secure mode}
+
+Keep the original tab open. If the network connection is interrupted, use the reconnect control or allow automatic retry. The match remains in memory while the tab stays alive. When the new transport is ready, both players must compare and confirm the newly displayed safety code. Do not assume that an old verification remains valid for a new connection.
+
+If the tab is reloaded or closed, the in-memory match cannot be recovered. This is intentional.
+
+\section{Network troubleshooting}
+
+Remote Chess uses PeerJS for peer discovery and signaling and WebRTC data channels for live match traffic. WebRTC may establish a direct route or use a TURN relay, depending on the available network path.
+
+\begin{itemize}
+  \item \textbf{Player not found:} confirm the code and make sure the other player has their room open.
+  \item \textbf{Both devices on the same Wi-Fi:} both browsers still need internet access for signaling. Guest Wi-Fi or client isolation may prevent local device-to-device connectivity.
+  \item \textbf{Campus or office network:} managed networks may restrict WebRTC or require a TURN relay. Try another trusted network if permitted.
+  \item \textbf{Browser issues:} use an up-to-date browser and ensure that normal network access is available.
+  \item \textbf{Secure mode:} HTTPS hosting or localhost is required for the Web Crypto APIs. Plain HTTP on a LAN address is not a secure context.
+\end{itemize}
+
+Do not disable firewalls, antivirus products, or browser security controls to make a connection work. A TURN relay must be configured by the site operator; players cannot create one by changing browser settings.
+
+\section{Technical architecture}
+
+\begin{tabularx}{\textwidth}{>{\bfseries}p{0.22\textwidth}X}
+\toprule
+Component & Responsibility \\
+\midrule
+Chess.js & Legal chess rules and game state \\
+Chessboard.js & Board rendering and piece interaction \\
+PeerJS & Peer discovery and connection setup \\
+WebRTC & Browser-to-browser data channel \\
+Web Crypto API & Secure-mode key agreement, derivation, encryption and authentication \\
+Static HTML/CSS/JavaScript & User interface and client-side application logic \\
+\bottomrule
+\end{tabularx}
+
+The site does not require player accounts or a Remote Chess game-history backend. Signaling infrastructure is still needed to help the browsers establish a connection.
+
+\section{Local development}
+
+Serve the repository over HTTP rather than opening HTML files directly:
+
+\begin{tcolorbox}[colback=Mist,colframe=Line,arc=2mm,boxrule=0.5pt]
+\texttt{python3 -m http.server 8000}
+\end{tcolorbox}
+
+Then visit \url{http://localhost:8000}. Secure mode works in HTTPS hosting and localhost secure contexts. Plain LAN HTTP is not sufficient for the Web Crypto APIs used by the encryption layer.
+
+\subsection{Checks}
+
+Run the following commands from the repository root:
+
+\begin{tcolorbox}[colback=Mist,colframe=Line,arc=2mm,boxrule=0.5pt]
+\ttfamily
+node --check connecter.js\\
+node --check e2ee.js\\
+node tests/e2ee-smoke-test.cjs\\
+node tests/security-regression-check.cjs
+\end{tcolorbox}
+
+The crypto smoke test checks ECDH safety-code agreement, bidirectional AES-GCM encryption/decryption, tamper rejection, replay rejection, and mismatched-passphrase rejection. The static regression test checks critical connection-lifecycle invariants. These automated checks do not replace browser testing.
+
+Before release, test at least two separate browsers or devices through initial connection, challenge acceptance, the first move during handshake retry, network interruption, fresh safety-code verification, completed-game reconnect, rematch, and room reset.
+
+\section{Project links}
+
+\begin{itemize}
+  \item Home and mode selection: \url{https://khemsinghbhati.github.io/remote-chess/security/}
+  \item Player help: \url{https://khemsinghbhati.github.io/remote-chess/security/help.html}
+  \item Source repository: \url{https://github.com/khemsinghbhati/remote-chess}
+\end{itemize}
+
+\vfill
+\begin{noteBox}
+\textbf{In brief:} choose Casual for local recovery and convenience. Choose Secure for end-to-end encrypted application traffic and an in-memory match that is not restored after a reload. Both players should understand the selected mode before a game begins.
+\end{noteBox}
+
+\end{document}

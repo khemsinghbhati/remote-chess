@@ -1,129 +1,125 @@
-# Remote Chess ♞
+# Remote Chess
 
-**Two players. One board. Play casually—or keep your match private.**
+**A complete chess room for friendly games, serious practice, and private preparation.**
 
-Remote Chess is a browser-based chess room for playing someone remotely. It brings together the things you need for a proper game—live clocks, move history, chat, premoves and rematches—with two ways to play:
+Remote Chess lets two people play in their browsers with live clocks, move history, chat, annotations, premoves and rematches. No account or desktop installation is required.
 
-- **Casual** for convenience and game recovery.
-- **Secure** for end-to-end encrypted matches that the app keeps in the current browser tab's memory only.
+[**Open Remote Chess**](https://khemsinghbhati.github.io/remote-chess/security/) and choose the experience that suits the match.
 
-No desktop installation is needed. Open the site, share your player code and play.
+## Choose your mode
 
-## Play Remote Chess
-
-**[Open Remote Chess and choose a mode](https://khemsinghbhati.github.io/remote-chess/security/)**
-
-Both players must use the same mode for a match. From the mode selector, Casual opens the standard production room and Secure opens the private, memory-only room.
-
-### Start a game
-
-1. Open the site and choose **Casual** or **Secure**.
-2. Open your room. It will show your player code; send that code to your opponent.
-3. Enter your opponent's code and connect. Accept the challenge when prompted.
-4. Choose your preferred colour and time control, then play.
-
-In **Secure** mode, both players must also enter the same strong passphrase of at least 12 characters. When the encrypted connection is established, compare the safety code shown on both screens and confirm that it matches. Do this again after a fresh connection is negotiated, including after a network interruption.
-
-## Choose how you want to play
+Both players must use the same mode.
 
 | | Casual | Secure |
 | --- | --- | --- |
-| Best for | Friendly games, regular opponents and convenience | Private training games, opening preparation and sensitive practice |
-| Connection protection | Standard WebRTC transport | End-to-end encrypted game and chat payloads, in addition to WebRTC transport |
-| Game data | Player code and unfinished game are saved locally in the browser | Match data stays in the active tab's memory; the app does not save the player code or match to browser storage |
-| Reload or close the tab | An unfinished game can be restored from that browser | The unfinished game is lost. Keep the tab open; do not reload or close it |
-| Temporary network loss | Reconnection and game recovery are supported | The tab can retry a temporary reconnect; both players must verify the new safety code before play resumes |
+| Designed for | Friends, family, regular games and convenience | Private training, opening preparation and focused practice |
+| Match transport | WebRTC data channel | WebRTC plus application-level end-to-end encryption |
+| Local match state | Player code and unfinished game can be saved in the browser | Player code and match state stay in the active tab's memory |
+| Reload recovery | An unfinished game can be restored in the same browser | No reload or closed-tab recovery |
+| Network interruption | Reconnection and local recovery are supported | The tab can reconnect; verify the fresh safety code before resuming |
 
-### Casual: get straight to the game
+### Casual
 
-Casual mode is for playing friends, family or regular opponents without extra setup. Your player code and unfinished match are stored in that browser, so you can return to a game after a reload or temporary interruption. It is the convenient choice when you value continuity over keeping a match out of local browser storage.
+Choose **Casual** when convenience matters most. The browser can retain your player code and an unfinished game, making it easier to return after a reload or temporary interruption.
 
-### Secure: for private games and preparation
+Casual mode is appropriate for everyday games. It does not add the Secure mode's passphrase and safety-code verification.
 
-Secure mode is designed for players who want to test opening ideas, explore unfamiliar positions or play a private training match without the app retaining a saved game record.
+### Secure
 
-- **End-to-end encryption:** the app encrypts chess and chat messages before sending them through the WebRTC data channel.
-- **Shared-secret authentication:** both players enter the same 12+ character passphrase. It contributes to the key derivation; it is not stored in browser storage or sent to a game-history database.
-- **Safety-code check:** both players compare the displayed code through a separate trusted channel and explicitly confirm it. Game traffic stays locked until both confirmations are received.
-- **Memory-only match:** the player code, board state, moves, clocks and chat are kept in the active page's memory rather than saved as a recoverable match.
-- **Fresh verification after reconnect:** a new encrypted session requires a new safety-code comparison before the board and clocks resume.
+Choose **Secure** when you want the app to keep no recoverable local record of the match. This is useful for private training sessions, testing opening ideas, or playing a preparation game without leaving a saved game in the app's browser storage.
 
-**Secure-mode reminder:** do not reload or close the tab during a match. Secure mode deliberately has no reload recovery.
+Secure mode adds:
 
-For competitive players, this means you can use the room to test a line or play a preparation game without the Remote Chess app creating a persistent local game archive. It does **not** hide moves from the opponent: both players see the live board and move list, and either player can independently record or remember the game.
+- **End-to-end encryption** for chess, clock, and chat application packets.
+- **A shared passphrase** of at least 12 characters, entered independently by both players.
+- **A safety-code comparison** that both players must complete before game traffic is unlocked.
+- **Memory-only match state** in the active tab, rather than a saved local game.
+- **Fresh verification after reconnecting**, before play resumes on a newly established encrypted connection.
+
+**Important:** Keep the Secure room open for the entire match. Reloading the page, closing the tab, or closing the browser destroys the in-memory match state. A temporary network interruption can be retried while the tab remains open, but the players must verify the new safety code.
+
+Secure mode is intended for privacy-conscious play, not as an anti-cheat system. It does not hide moves from your opponent, prevent screenshots or external recording, or prevent the opponent from keeping their own notes.
+
+## Start a game
+
+1. Open the home page and select **Casual** or **Secure**.
+2. Open your room and share the player code shown there.
+3. Enter your opponent's code and connect.
+4. Accept the incoming challenge when prompted.
+5. Choose a colour and time control, then play.
+
+For Secure matches, both players must first enter the same passphrase. When the safety-code prompt appears, compare the complete code through a separate trusted channel (for example, a voice call). Confirm only when every digit matches. Repeat this check after every fresh connection, including after a network interruption.
 
 ## Chess features
 
-Remote Chess is built for more than a bare board:
-
-- Legal chess movement, check and checkmate handling, promotion and draw detection.
-- Drag-and-drop on desktop, plus tap-to-select and tap-to-move on touch screens.
-- Premoves that queue during the opponent's turn and execute when legal.
-- Preset and custom clocks with per-move increment, including untimed games.
+- Legal chess moves, check, checkmate, stalemate, promotion and draw detection.
+- Mouse drag-and-drop, click-to-move, and touch selection.
+- Premoves that execute when they become legal.
+- Preset and custom time controls, with increment or no clock.
 - White, Black or Random colour preference.
-- Live move list, last-move highlighting and checked-king highlighting.
-- Board annotations: mark squares and draw arrows to discuss plans.
-- In-game chat, with encrypted messages in Secure mode.
-- Draw offers, resignation, rematches and fresh time/colour settings for the next game.
-- Move, capture, check, game-end and chat sounds, with a mute control.
-- Responsive layout for desktop and mobile browsers.
+- Move history, last-move highlighting and checked-king highlighting.
+- Square markings and arrows for discussing positions.
+- In-game chat; Secure mode encrypts chat payloads.
+- Draw offers, resignation and rematches with new colour and clock settings.
+- Sound effects with a mute control.
+- Responsive desktop and mobile layout, with light and dark themes.
 
-## How Secure mode protects a match
+## Secure-mode design
 
-Secure mode adds an application-level encryption layer to the browser-to-browser WebRTC data channel.
+The current Secure-mode implementation uses the browser Web Crypto API:
 
-The current implementation uses browser Web Crypto APIs with:
-
-- Ephemeral **P-256 ECDH** key agreement.
-- **PBKDF2-HMAC-SHA-256** with 600,000 iterations to derive key material from the shared passphrase.
-- **HKDF-SHA-256** to derive separate directional encryption keys.
-- **AES-256-GCM** to encrypt and authenticate application packets.
-- Per-direction sequence tracking to reject duplicated, replayed or out-of-order encrypted packets.
-
-The safety code is derived from the fresh key-exchange transcript. Comparing it lets the players detect when their browsers have not established the same peer key. Both players must confirm the matching code before chess or chat messages are accepted.
-
-### What the privacy language means
-
-“Memory-only” and “Zero-Trace” describe how the Secure-mode application handles match data: it does not save the player code, match state or chat as a recoverable game in browser storage, and it does not operate a cloud game-history database.
-
-They are **not** a promise of forensic erasure or total anonymity. The browser, operating system, hosting provider, signaling service or network may handle ordinary connection metadata or retain their own logs. The other player can see the moves and can make their own copy. Secure mode is not an anti-cheat system and cannot prevent screenshots, screen recording or external recording.
-
-The project has not been presented as independently security-audited or formally certified. Use a strong, unique passphrase and compare safety codes carefully. If the codes do not match, do not confirm—disconnect instead.
-
-## Networking
-
-Remote Chess uses PeerJS for player presence and connection signaling, and WebRTC data channels for the live match. The app attempts browser-to-browser connectivity; depending on network conditions, WebRTC may select a direct route or a TURN relay. PeerServer helps the browsers exchange connection setup information; it is not the app's chess-game database.
-
-Some campus, office, hotel and public networks restrict WebRTC traffic. A relay route may be needed, and no browser-only application can guarantee connectivity through every firewall or network policy.
-
-## Technology
-
-| Technology | Role |
+| Building block | Purpose |
 | --- | --- |
-| [Chessboard.js](https://chessboardjs.com/) | Board rendering and piece interaction |
-| [Chess.js](https://github.com/jhlywa/chess.js) | Legal chess rules and game state |
-| [PeerJS](https://peerjs.com/) | Peer discovery and WebRTC connection setup |
-| WebRTC | Browser-to-browser data transport |
-| Web Crypto API | Secure-mode key agreement, derivation and authenticated encryption |
+| Ephemeral P-256 ECDH | Establish fresh shared key material |
+| PBKDF2-HMAC-SHA-256 | Derive key material from the shared passphrase (600,000 iterations) |
+| HKDF-SHA-256 | Derive separate directional encryption keys |
+| AES-256-GCM | Encrypt and authenticate application packets |
+| Per-direction sequence numbers | Reject replayed, duplicated or out-of-order packets |
 
-The site is a static browser application. It does not require players to create accounts or send match records to a Remote Chess application backend.
+The safety code is derived from the fresh key-exchange transcript. The comparison is an important manual check: the players should independently compare the code and both confirm it before the application releases game traffic.
+
+### Understand the privacy limits
+
+“Memory-only” describes the Secure-mode app's handling of player codes and match state. It is not a promise of forensic erasure, total anonymity, or invisibility on the network.
+
+The browser, operating system, hosting provider, PeerJS signaling service, and STUN/TURN infrastructure may process or retain connection metadata such as network addresses, connection times, and routing information. End-to-end encryption protects application payloads; it does not conceal who is connecting, their IP addresses, or connection timing.
+
+The opponent receives the live position and can save their own record. Secure mode cannot stop screen capture, external recording, analysis engines, or other forms of cheating. The project has not been represented as independently security-audited or formally certified. Use a unique passphrase, compare the safety codes carefully, and disconnect if they do not match.
+
+## Connection help
+
+- Keep both browsers open and connected to the internet. Signaling is needed even when both devices are on the same Wi-Fi.
+- Some campus, office, hotel, and guest networks isolate devices or restrict WebRTC. Try another trusted network when possible.
+- A network may require a TURN relay. Whether a relay route is available depends on the configured infrastructure.
+- Do not disable your firewall or browser security protections to make a connection work.
+- In Secure mode, a new connection requires a new safety-code comparison. Do not continue unless the codes match.
+
+See [Help and troubleshooting](help.html) for step-by-step guidance.
 
 ## Run locally
 
 Serve the repository over HTTP rather than opening the HTML files directly:
 
-```bash
+~~~bash
 python3 -m http.server 8000
-```
+~~~
 
-Then open [http://localhost:8000](http://localhost:8000).
+Then open [http://localhost:8000](http://localhost:8000). Secure mode requires a secure browser context: HTTPS hosting or localhost. Plain HTTP on a LAN address is not sufficient for the Web Crypto APIs used by the encryption layer.
 
-Secure mode requires a secure browser context. HTTPS hosting and localhost are supported; plain HTTP on a LAN address is not sufficient for the Web Crypto APIs used by the encryption layer.
+## Technology
 
-## Hosting
+- **Chess.js** provides legal chess rules and game state.
+- **Chessboard.js** renders the board.
+- **PeerJS** helps discover peers and exchange connection setup information.
+- **WebRTC** carries the live browser-to-browser data channel.
+- **Web Crypto API** provides Secure-mode key agreement, key derivation and authenticated encryption.
 
-The project is published with GitHub Pages and GitHub Actions. The mode selector is available at the Security preview URL above; Casual mode routes to the standard production room.
+The site is a static browser application. It does not require player accounts or a Remote Chess game-history backend.
+
+## Project documentation
+
+The detailed player and technical guide is available as [documentation.pdf](documentation.pdf). Its LaTeX source is [documentation.tex](documentation.tex).
 
 ---
 
-**For a quick game with a friend, choose Casual. For a private training match where the app should not retain the game, choose Secure.** Enjoy the game—and play fair. ♥
+**Choose Casual for continuity. Choose Secure for a memory-only, encrypted training match.**

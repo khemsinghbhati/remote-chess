@@ -4,65 +4,170 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
-  <meta name="theme-color" content="#f8f5ed">
-  <title>Remote Chess — A little help</title>
+  <meta name="theme-color" content="#f5f7f2">
+  <meta name="description" content="How to play Remote Chess in Casual or Secure mode, verify encryption, reconnect and troubleshoot network problems.">
+  <title>Remote Chess - Help and security</title>
   <link rel="stylesheet" href="style.css">
-  <style>
-    .help-wrap { width: min(100% - 36px, 760px); margin: 0 auto; padding: 28px 0 50px; }
-    .help-card { margin-top: 34px; padding: clamp(22px, 5vw, 38px); }
-    .help-card h1 { margin: 0 0 12px; font: 600 clamp(2.2rem, 5vw, 3.1rem)/1.08 "Fredoka", sans-serif; letter-spacing: -.04em; }
-    .help-card > p { color: var(--muted); line-height: 1.7; }
-    .help-item { display: flex; gap: 14px; margin-top: 20px; padding: 17px; border-radius: 15px; background: #f7f5ed; }
-    .help-number { display: grid; place-items: center; flex: 0 0 34px; height: 34px; border-radius: 12px; background: var(--sage); color: var(--green); font-weight: 700; }
-    .help-item h2 { margin: 1px 0 5px; font: 600 1.05rem "Fredoka", sans-serif; }
-    .help-item p { margin: 0; color: #85877e; font-size: .84rem; line-height: 1.6; }
-    .help-note { margin-top: 22px; padding: 16px; border-radius: 14px; background: #fff2e5; color: #86735e; font-size: .82rem; line-height: 1.65; }
-    .help-back { margin-top: 22px; }
-  </style>
 </head>
-<body class="app-page">
+<body class="app-page help-page">
   <main class="help-wrap">
     <header class="app-header">
-      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">♞</span><span>remote<span class="brand-soft">chess</span></span></a>
+      <a class="brand" href="index.html" aria-label="Remote Chess home">
+        <span class="brand-mark" aria-hidden="true">♞</span>
+        <span>remote<span class="brand-soft">chess</span></span>
+      </a>
       <div class="header-actions">
-        <a class="text-link" href="connect.html">Back to your room <span aria-hidden="true">↗</span></a>
-        <button class="button button-quiet button-small theme-toggle" type="button" data-theme-toggle aria-pressed="false">☾ Dark mode</button>
+        <a class="text-link" href="index.html">Home</a>
+        <a class="text-link" href="documentation.pdf">Full guide <span aria-hidden="true">↗</span></a>
+        <button class="button button-quiet button-small theme-toggle" type="button" data-theme-toggle aria-pressed="false">Dark mode</button>
       </div>
     </header>
-    <section class="card help-card">
-      <div class="eyebrow"><span class="eyebrow-dot"></span> A LITTLE HELP</div>
-      <h1>Let's get you <span class="heading-highlight">back in the game.</span></h1>
-      <p>Remote Chess connects two browsers directly using PeerJS and WebRTC. Some networks or browser settings can make that connection tricky.</p>
 
-      <div class="help-item">
-        <span class="help-number">1</span>
-        <div><h2>Share the automatically assigned code</h2><p>Each browser receives a unique player code automatically. Ask your friend to copy the code shown in their room; you only need to enter your friend's code on your side.</p></div>
-      </div>
-      <div class="help-item">
-        <span class="help-number">2</span>
-        <div><h2>Make sure both players are online</h2><p>Both people should keep the Remote Chess page open while connecting. If either person reloads or closes the tab, reconnect using the same code.</p></div>
-      </div>
-      <div class="help-item">
-        <span class="help-number">3</span>
-        <div><h2>Try another network or browser</h2><p>Some school, office, hotel, or public networks restrict WebRTC traffic. A trusted home network or another up-to-date browser may work better.</p></div>
-      </div>
-      <div class="help-item">
-        <span class="help-number">4</span>
-        <div><h2>Check browser permissions and updates</h2><p>Update your browser and make sure it is allowed to access the internet. Your browser may show a network or security warning that explains the issue.</p></div>
-      </div>
+    <section class="help-hero">
+      <div class="eyebrow"><span class="eyebrow-dot"></span> PLAYER GUIDE</div>
+      <h1>Play with confidence.</h1>
+      <p>Get connected, choose the right room, and know what to expect when the network drops.</p>
+    </section>
 
-      <div class="help-item">
-        <span class="help-number">5</span>
-        <div><h2>When both devices are on the same Wi-Fi</h2><p>Both devices still need internet access for the PeerJS signaling handshake. A guest Wi-Fi network may isolate devices from one another; try the main Wi-Fi network. If the router blocks device-to-device traffic, the site needs its TURN relay configured by the site owner.</p></div>
+    <section class="help-section" aria-labelledby="startTitle">
+      <div class="help-section-heading">
+        <span class="small-label">01 / GET STARTED</span>
+        <h2 id="startTitle">Start a match</h2>
       </div>
-      <div class="help-item">
-        <span class="help-number">6</span>
-        <div><h2>Retry after a failed connection</h2><p>Remote Chess now reports whether it is checking the network route and automatically re-enables Connect after a failed attempt. If it still fails, note the exact error shown and check the browser console for PeerJS or ICE errors.</p></div>
+      <div class="help-card-grid">
+        <article class="help-card">
+          <span class="help-number">1</span>
+          <h3>Choose a mode</h3>
+          <p>Both players must use the same mode. Choose Casual for convenience or Secure for an encrypted, memory-only match.</p>
+        </article>
+        <article class="help-card">
+          <span class="help-number">2</span>
+          <h3>Share your player code</h3>
+          <p>Open your room and send the code shown at the top to your opponent. Enter their code on your side and connect.</p>
+        </article>
+        <article class="help-card">
+          <span class="help-number">3</span>
+          <h3>Accept the challenge</h3>
+          <p>When the challenge appears, accept it. Choose your colour and time control before the clocks start.</p>
+        </article>
       </div>
-      <div class="help-note"><strong>A small safety reminder:</strong> You should not need to turn off your firewall or other security protections to play. Avoid disabling them, especially on public Wi-Fi.</div>
-      <a class="button button-primary help-back" href="index.html">Back to the home page <span aria-hidden="true">→</span></a>
+    </section>
+
+    <section class="help-section" aria-labelledby="modesTitle">
+      <div class="help-section-heading">
+        <span class="small-label">02 / CHOOSE WHAT MATTERS</span>
+        <h2 id="modesTitle">Casual or Secure?</h2>
+      </div>
+      <div class="help-mode-grid">
+        <article class="help-mode-card">
+          <span class="help-mode-label">CASUAL</span>
+          <h3>Continuity and convenience</h3>
+          <p>Casual mode stores the player code and unfinished game in the browser, so the same browser can restore the match after a reload or temporary interruption.</p>
+          <ul>
+            <li>No shared passphrase or safety-code prompt.</li>
+            <li>Local game recovery is available.</li>
+            <li>Best for everyday games with friends.</li>
+          </ul>
+        </article>
+        <article class="help-mode-card help-mode-secure">
+          <span class="help-mode-label">SECURE</span>
+          <h3>Private training and preparation</h3>
+          <p>Secure mode encrypts chess and chat packets at the application layer and keeps the match in the active tab's memory rather than saving a recoverable local game.</p>
+          <ul>
+            <li>Both players enter the same unique passphrase of at least 12 characters.</li>
+            <li>Compare the full safety code through a separate trusted channel.</li>
+            <li>Both players confirm the code before game traffic is unlocked.</li>
+          </ul>
+          <p class="help-warning"><strong>Keep the tab open.</strong> Reloading or closing it loses the unfinished Secure match. There is no reload recovery.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="help-section" aria-labelledby="verifyTitle">
+      <div class="help-section-heading">
+        <span class="small-label">03 / SECURE MODE</span>
+        <h2 id="verifyTitle">Verify the safety code</h2>
+      </div>
+      <ol class="help-steps">
+        <li>Agree on a unique passphrase with your opponent using a separate trusted channel. Do not reuse an account password.</li>
+        <li>Enter exactly the same passphrase on both devices, then connect.</li>
+        <li>When the safety-code prompt appears, compare every digit with your opponent. A voice call is a good option.</li>
+        <li>Confirm only when the codes match exactly on both screens. If they differ, disconnect and do not continue.</li>
+        <li>Repeat the comparison whenever a fresh connection is established, including after a network interruption.</li>
+      </ol>
+      <div class="help-callout">
+        <strong>What the code means</strong>
+        <p>The code lets the players compare the fresh key-exchange session. It is not a password and should not be treated as secret. The important part is comparing it independently before confirming.</p>
+      </div>
+    </section>
+
+    <section class="help-section" aria-labelledby="reconnectTitle">
+      <div class="help-section-heading">
+        <span class="small-label">04 / CONNECTION AND RECOVERY</span>
+        <h2 id="reconnectTitle">When a connection drops</h2>
+      </div>
+      <div class="help-card-grid">
+        <article class="help-card">
+          <h3>Casual mode</h3>
+          <p>Keep the same browser profile. Reopen the room and use the saved player code. The browser can restore the unfinished match from its local recovery data.</p>
+        </article>
+        <article class="help-card">
+          <h3>Secure mode</h3>
+          <p>Do not reload or close the tab. Use the reconnect control or allow the room to retry. Once a new connection is ready, compare and confirm the new safety code before play resumes.</p>
+        </article>
+      </div>
+      <div class="help-callout help-callout-neutral">
+        <strong>Same Wi-Fi does not always mean direct connectivity.</strong>
+        <p>Both devices still need internet access for signaling. Guest Wi-Fi and campus or office networks may isolate devices or restrict WebRTC. Remote Chess can use a configured TURN relay when available, but no route is guaranteed on every network.</p>
+      </div>
+    </section>
+
+    <section class="help-section" aria-labelledby="troubleTitle">
+      <div class="help-section-heading">
+        <span class="small-label">05 / TROUBLESHOOTING</span>
+        <h2 id="troubleTitle">If you cannot connect</h2>
+      </div>
+      <div class="help-faq-list">
+        <details class="help-faq">
+          <summary>My friend's code is not found.</summary>
+          <p>Check the code carefully and make sure your friend has the room open. Both browsers need internet access so the signaling service can introduce the peers.</p>
+        </details>
+        <details class="help-faq">
+          <summary>It works on one network but not another.</summary>
+          <p>The network may block WebRTC or restrict peer-to-peer routes. Try another trusted network or a different up-to-date browser. A TURN relay must be configured by the site operator for networks that require one.</p>
+        </details>
+        <details class="help-faq">
+          <summary>Both devices are on the same Wi-Fi, but still cannot connect.</summary>
+          <p>Guest Wi-Fi or client isolation may prevent devices from reaching one another. The signaling exchange also requires internet access. Try the main network or a trusted alternative.</p>
+        </details>
+        <details class="help-faq">
+          <summary>The safety codes do not match.</summary>
+          <p>Do not confirm. Disconnect, start a fresh connection, compare again through a separate trusted channel, and stop using the session if the mismatch persists.</p>
+        </details>
+        <details class="help-faq">
+          <summary>I reloaded a Secure room and lost the game.</summary>
+          <p>This is expected. Secure mode intentionally keeps match state in memory only. Reload recovery is available in Casual mode, not Secure mode.</p>
+        </details>
+      </div>
+      <div class="help-callout">
+        <strong>Keep your devices protected.</strong>
+        <p>You should not need to disable a firewall, antivirus product, or browser security feature to play. Do not weaken those protections on a public or managed network.</p>
+      </div>
+    </section>
+
+    <section class="help-section help-final-section">
+      <div>
+        <span class="small-label">MORE DETAIL</span>
+        <h2>Need the full guide?</h2>
+        <p>The project guide explains the game flow, privacy boundaries, encryption design, network architecture and local development checks.</p>
+      </div>
+      <div class="help-final-actions">
+        <a class="button button-primary" href="documentation.pdf">Read documentation PDF <span aria-hidden="true">↗</span></a>
+        <a class="button button-quiet" href="index.html">Back to Remote Chess</a>
+      </div>
     </section>
   </main>
+
   <script src="theme.js"></script>
 </body>
 </html>

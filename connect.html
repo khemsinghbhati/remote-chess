@@ -35,9 +35,9 @@
     <main>
       <section class="connect-panel card" id="connectPanel">
         <div class="connect-intro">
-          <div class="eyebrow"><span class="eyebrow-dot"></span> PRIVATE CHESS ROOM</div>
-          <h1>Play chess, privately.</h1>
-          <p>Share your room code with a friend, or enter theirs below.</p>
+          <div class="eyebrow"><span class="eyebrow-dot"></span> SECURE CHESS ROOM</div>
+          <h1>Connect privately.</h1>
+          <p>Share your player code with your opponent, then verify the encrypted connection together.</p>
         </div>
 
         <div class="player-code-card">
@@ -51,7 +51,7 @@
         <section class="time-setup-card" id="timeSetupPanel" aria-labelledby="timeSetupTitle">
           <div class="time-setup-heading">
             <div>
-              <h2 id="timeSetupTitle">Time control &amp; colour</h2>
+              <h2 id="timeSetupTitle">Time control and colour</h2>
             </div>
             <span class="time-setup-icon" aria-hidden="true">⏱</span>
           </div>
@@ -99,7 +99,7 @@
           <input type="password" id="matchPassphrase" minlength="12" maxlength="256"
                  placeholder="Use the same strong phrase on both devices"
                  autocomplete="off" autocapitalize="none" spellcheck="false">
-          <p class="security-help">Enter the same 12+ character passphrase on both devices. Nothing from this match is saved.</p>
+          <p class="security-help">Use the same unique passphrase (12+ characters) on both devices. After connecting, compare the safety code through a separate trusted channel. This match stays in this tab's memory; do not reload or close the tab.</p>
           <div class="e2ee-banner e2ee-idle" id="e2eeStatusBanner" aria-live="polite">
             Passphrase required to connect.
           </div>
@@ -211,7 +211,7 @@
 
             <div class="board-foot">
               <span id="moveCount">Move 1</span>
-              <span class="board-foot-note"><i></i> <span id="boardHint">Tap a piece, then a square to move.</span></span>
+              <span class="board-foot-note"><i></i> <span id="boardHint"></span></span>
               <button class="button button-danger-quiet button-small action-feedback" id="abandonSavedGameButton" type="button" hidden>Leave game</button>
               <button class="button button-soft button-small action-feedback" id="reconnectNowButton" type="button" hidden>Reconnect now</button>
             </div>
@@ -261,7 +261,7 @@
                 <span class="chat-online"><i></i> live</span>
               </div>
               <div class="chat-log" id="chatLog" role="log" aria-live="polite" aria-relevant="additions">
-                <div class="chat-welcome"><span aria-hidden="true">🔒</span><p>Messages stay in memory and vanish when you leave.</p></div>
+                <div class="chat-welcome"><span aria-hidden="true">🔒</span><p>The app does not save this chat as a conversation history.</p></div>
               </div>
               <form class="chat-form" id="chatForm">
                 <label class="visually-hidden" for="chatInput">Write a message</label>
@@ -275,7 +275,7 @@
     </main>
 
     <footer class="app-footer">
-      <span>End-to-end encrypted · Match memory only · No game data stored.</span>
+      <span>Secure mode · Encrypted game traffic · Match held in this tab's memory.</span>
       <span class="footer-heart" aria-hidden="true">♥</span>
       <span>Play fair. Have fun.</span>
     </footer>

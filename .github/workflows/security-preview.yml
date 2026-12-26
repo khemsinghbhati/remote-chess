@@ -3,19 +3,22 @@ name: Security branch validation and preview
 on:
   push:
     branches: [Security]
+    paths-ignore:
+      - documentation.pdf
   workflow_dispatch:
 
 permissions:
-  contents: read
-  deployments: write
+  contents: write
 
 jobs:
   validate:
-    name: Validate and prepare Security preview
+    name: Validate, build documentation and prepare preview
     runs-on: ubuntu-latest
     steps:
       - name: Check out Security branch
         uses: actions/checkout@v4
+        with:
+          persist-credentials: true
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -29,9 +32,13 @@ jobs:
           node --check theme.js
           node --check landing.js
           node --check tests/e2ee-smoke-test.cjs
+          node --check tests/security-regression-check.cjs
 
       - name: Test E2EE key exchange and packet protection
         run: node tests/e2ee-smoke-test.cjs
+
+      - name: Check security lifecycle regression guards
+        run: node tests/security-regression-check.cjs
 
       - name: Check that static pages do not load remote scripts or styles
         run: |
@@ -40,12 +47,35 @@ jobs:
             exit 1
           fi
 
+      - name: Install LaTeX toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y latexmk texlive-latex-extra texlive-fonts-recommended
+
+      - name: Build the project documentation
+        run: |
+          mkdir -p build
+          latexmk -pdf -interaction=nonstopmode -halt-on-error -outdir=build documentation.tex
+          cp build/documentation.pdf documentation.pdf
+          pdfinfo documentation.pdf | head -15
+
+      - name: Commit regenerated PDF when it changes
+        run: |
+          if ! git diff --quiet -- documentation.pdf; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add documentation.pdf
+            git commit -m "docs: regenerate project guide PDF"
+            git push origin HEAD:Security
+          else
+            echo "Documentation PDF is already up to date."
+          fi
+
       - name: Prepare static preview output
         run: |
           mkdir -p dist
-          cp index.html connect.html help.html style.css connecter.js theme.js landing.js e2ee.js remote-chess-config.js .nojekyll dist/
+          cp index.html connect.html help.html style.css connecter.js theme.js landing.js e2ee.js remote-chess-config.js documentation.pdf .nojekyll dist/
           cp -R vendor img dist/
-          if [ -f documentation.pdf ]; then cp documentation.pdf dist/; fi
 
       - name: Save preview artifact
         uses: actions/upload-artifact@v4
@@ -55,42 +85,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Check Cloudflare credentials
-        id: cloudflare
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Publish validation summary
         run: |
-          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "Cloudflare preview deployment skipped. Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets."
-          fi
-
-      - name: Deploy preview to a separate Cloudflare Pages project
-        id: deploy
-        if: steps.cloudflare.outputs.available == 'true'
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
-          preCommands: |
-            # An existing project returns an error from create; ignore that and let deploy reuse it.
-            wrangler pages project create remote-chess-security --production-branch main || true
-          command: pages deploy dist --project-name=remote-chess-security --branch=security
-
-      - name: Publish preview URL
-        if: steps.cloudflare.outputs.available == 'true'
-        env:
-          PREVIEW_URL: ${{ steps.deploy.outputs.pages-deployment-alias-url }}
-        run: |
-          echo "### Security branch preview" >> "$GITHUB_STEP_SUMMARY"
-          echo "Deployed to: $PREVIEW_URL" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Explain skipped Cloudflare deployment
-        if: steps.cloudflare.outputs.available != 'true'
-        run: |
-          echo "### Security branch preview" >> "$GITHUB_STEP_SUMMARY"
-          echo "Validation and the downloadable preview artifact completed. Cloudflare hosting is waiting for the two repository secrets." >> "$GITHUB_STEP_SUMMARY"
+          echo "### Security branch checks" >> "$GITHUB_STEP_SUMMARY"
+          echo "- JavaScript syntax checks passed." >> "$GITHUB_STEP_SUMMARY"
+          echo "- E2EE smoke and security lifecycle regression tests passed." >> "$GITHUB_STEP_SUMMARY"
+          echo "- LaTeX documentation compiled and the preview artifact was prepared." >> "$GITHUB_STEP_SUMMARY"
+          echo "- This workflow does not deploy to an external hosting provider." >> "$GITHUB_STEP_SUMMARY"
