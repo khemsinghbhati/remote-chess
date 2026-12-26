@@ -23,6 +23,9 @@ mustContain("role === 'outgoing') el.connectButton.disabled = false;", 'rejected
 mustContain('const exactHistoryMatch = Array.isArray(packet.history)', 'duplicate game-end packets require exact history validation');
 mustContain('if (!zeroTraceModeActive && !stored)', 'Zero-Trace mode does not emit a false local-storage warning');
 mustContain('el.rematchButton.disabled = !(connection && connection.open && e2eeVerified);', 'rematch requires an authenticated transport');
+mustContain("function migrateLegacyCasualStorage()", 'Secure startup preserves legacy Casual browser data before cleanup');
+mustContain("const casualKey = 'remoteChessCasual:' + oldKey;", 'legacy Casual recovery data moves to its isolated namespace');
+mustContain('migrateLegacyCasualStorage();', 'legacy Casual migration runs before Zero-Trace cleanup');
 
 const gameEndStart = source.indexOf("case 'game-end':");
 assert.notEqual(gameEndStart, -1, 'game-end packet handler exists');
