@@ -72,8 +72,9 @@ jobs:
             echo "Unexpected remote script or stylesheet URL found."
             exit 1
           fi
-          grep -Fq 'href="https://github.com/sponsors/khemsinghbhati"' index.html
-          grep -Fq 'class="sponsor-header-button"' index.html
+          grep -Fq 'href="https://github.com/sponsors/khemsinghbhati"' index.html connect.html casual/connect.html
+          grep -Fq 'class="sponsor-header-button"' index.html connect.html casual/connect.html
+          grep -Fq '> Buy me a coffee' index.html connect.html casual/connect.html
           grep -Fq '.sponsor-header-button' style.css
           ! grep -Fq 'github.com/sponsors/khemsinghbhati/button' index.html
           ! grep -Fq 'frame-src https://github.com' index.html
