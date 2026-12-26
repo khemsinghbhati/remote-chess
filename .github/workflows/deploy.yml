@@ -52,6 +52,8 @@ jobs:
           grep -Fq 'id="matchPassphrase"' connect.html
           ! grep -Fq 'id="matchPassphrase"' casual/connect.html
           grep -Fq '../vendor/peerjs.min.js' casual/connect.html
+          grep -Fq "remoteChessCasual:' + key" casual/connecter.js
+          grep -Fq "remoteChessCasual:'" landing.js
 
       - name: Check local script and stylesheet assets
         run: |
