@@ -72,8 +72,11 @@ jobs:
             echo "Unexpected remote script or stylesheet URL found."
             exit 1
           fi
-          grep -Fq 'frame-src https://github.com;' index.html
-          grep -Fq 'src="https://github.com/sponsors/khemsinghbhati/button"' index.html
+          grep -Fq 'href="https://github.com/sponsors/khemsinghbhati"' index.html
+          grep -Fq 'class="sponsor-header-button"' index.html
+          grep -Fq '.sponsor-header-button' style.css
+          ! grep -Fq 'github.com/sponsors/khemsinghbhati/button' index.html
+          ! grep -Fq 'frame-src https://github.com' index.html
 
       - name: Verify documentation sources are present
         if: github.event_name == 'pull_request'
