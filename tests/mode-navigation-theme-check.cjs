@@ -47,4 +47,20 @@ assert.ok(theme.includes("window.localStorage.getItem('remoteChessTheme')") &&
           theme.includes("window.localStorage.setItem('remoteChessTheme'"),
   'mode selector and Casual room share the same persisted theme preference');
 
+const rootCss = read('style.css');
+const headerStart = rootIndex.indexOf('<header class="site-header">');
+const headerEnd = rootIndex.indexOf('</header>', headerStart);
+const sponsorButtonIndex = rootIndex.indexOf('class="sponsor-header-button"');
+assert.ok(headerStart >= 0 && sponsorButtonIndex > headerStart && sponsorButtonIndex < headerEnd,
+  'the Sponsor call-to-action is visible in the homepage header');
+assert.ok(rootIndex.includes('href="https://github.com/sponsors/khemsinghbhati"') &&
+          rootIndex.includes('target="_blank"') && rootIndex.includes('rel="noopener noreferrer"'),
+  'the header Sponsor button opens the GitHub Sponsors page safely');
+assert.ok(!rootIndex.includes('github.com/sponsors/khemsinghbhati/button') &&
+          !rootIndex.includes('sponsor-callout'),
+  'the small embedded Sponsor iframe is removed from the footer');
+assert.ok(rootCss.includes('.sponsor-header-button') &&
+          rootCss.includes('#e5ff40') && rootCss.includes('0 0 30px rgba(178, 255, 42, .3)'),
+  'the Sponsor button has a bright neon treatment and visible glow');
+
 console.log('Mode navigation and Casual theme regression checks passed.');

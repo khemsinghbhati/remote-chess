@@ -163,12 +163,39 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   display: flex; align-items: center; justify-content: center; gap: 12px; color: #a09f94; font-size: .75rem;
 }
 .footer-heart { color: #d38c99; font-size: .85rem; }
-.sponsor-callout {
+.sponsor-header-button {
   display: inline-flex;
+  min-height: 36px;
   align-items: center;
   justify-content: center;
-  flex-wrap: wrap;
-  gap: 9px;
+  gap: 7px;
+  padding: 0 15px;
+  border: 1px solid #e5ff40;
+  border-radius: 11px;
+  background: linear-gradient(135deg, #e5ff40, #b9ff36);
+  color: #142008;
+  font-size: .82rem;
+  font-weight: 850;
+  letter-spacing: .01em;
+  white-space: nowrap;
+  box-shadow:
+    0 0 0 1px rgba(201, 255, 55, .34),
+    0 0 14px rgba(178, 255, 42, .62),
+    0 0 30px rgba(178, 255, 42, .3);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, .25);
+  transition: transform .18s ease, box-shadow .18s ease, filter .18s ease;
+}
+.sponsor-header-button:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.08);
+  box-shadow:
+    0 0 0 1px rgba(225, 255, 92, .55),
+    0 0 18px rgba(190, 255, 45, .78),
+    0 0 38px rgba(190, 255, 45, .42);
+}
+.sponsor-header-button:focus-visible {
+  outline: 3px solid rgba(184, 255, 46, .68);
+  outline-offset: 4px;
 }
 
 .app-page {
@@ -389,6 +416,8 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 }
 @media (max-width: 680px) {
   .landing-wrap { padding: 20px 18px 18px; }
+  .site-header { align-items: flex-start; flex-wrap: wrap; }
+  .site-header .header-actions { gap: 8px 10px; }
   .hero { grid-template-columns: 1fr; padding: 54px 0 34px; gap: 4px; }
   .hero h1 { font-size: clamp(3.3rem, 14vw, 4.6rem); }
   .hero-description { font-size: .98rem; }
@@ -437,6 +466,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   .control-buttons { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .sponsor-header-button { transition: none; }
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
 
