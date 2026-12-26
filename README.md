@@ -1,79 +1,125 @@
-# Remote Chess ♞
+# Remote Chess
 
-A little place to play chess with a friend. Remote Chess is a lightweight, browser-based two-player chess app with direct peer-to-peer communication.
+**A complete chess room for friendly games, serious practice, and private preparation.**
 
-## Play
+Remote Chess lets two people play in their browsers with live clocks, move history, chat, annotations, premoves and rematches. No account or desktop installation is required.
 
-Open the app and enter your chess room; a random 7-character letters-and-numbers player code is generated and checked for availability before it is saved in that browser for future visits. Share that code with your friend, then enter your friend's code to send a challenge. You no longer need to choose or type your own code.
+[**Open Remote Chess**](https://khemsinghbhati.github.io/remote-chess/) and choose the experience that suits the match.
 
-**GitHub Pages URL (after activation):** https://khemsinghbhati.github.io/remote-chess/
+## Choose your mode
 
-To publish it, enable GitHub Pages once in **Settings → Pages → Build and deployment → Source → GitHub Actions**. The workflow in this repository then deploys the site automatically whenever code is pushed to `main`.
+Both players must use the same mode. The selector is hosted at the site root: Secure opens the encrypted room there, while Casual opens the saved-game room under `/casual/`. Both modes are published by one GitHub Pages deployment. On the hosted site, Casual opens the standard room and Secure opens the dedicated Security-branch room.
 
-## Features
+| | Casual | Secure |
+| --- | --- | --- |
+| Designed for | Friends, family, regular games and convenience | Private training, opening preparation and focused practice |
+| Match transport | WebRTC data channel | WebRTC plus application-level end-to-end encryption |
+| Local match state | Player code and unfinished game can be saved in the browser | Player code and match state stay in the active tab's memory |
+| Reload recovery | An unfinished game can be restored in the same browser | No reload or closed-tab recovery |
+| Network interruption | Reconnection and local recovery are supported | The tab can reconnect; verify the fresh safety code before resuming |
 
-- Automatically assigned, randomly generated 7-character alphanumeric player codes (with availability checks), challenge acceptance, and selectable White, Black, or Random colour preferences.
-- Automatic PeerJS/WebRTC connections with an independent native WebRTC fallback.
-- Legal chess moves powered by Chess.js.
-- Drag-and-drop on desktop and touch screens, with tap-to-select and tap-to-move retained on mobile.
-- Premoves: queue a move during the opponent's turn; it is played automatically when it becomes legal on your turn.
-- Clear checked-king square highlighting, checkmate and draw detection.
-- In-game chat, draw offers, resignation, and rematches with fresh time-control and colour choices.
-- Chess.com-style move history panel, automatic last-move highlighting, and an over-board game-over/rematch overlay with animated action feedback and ping sounds.
-- Mobile game controls directly below the board, with the move list and chat following them.
-- Move, capture, castling, check, game-over and chat notification sounds with a mute toggle.
-- Hover previews of legal destinations and captures; mouse click/tap to select a piece and click/tap its destination on PC or mobile; right-click square markers and right-drag arrows.
-- Preset or custom chess clocks (minutes + per-move increment), synchronized between players for each game.
-- Saved game recovery after reload or temporary connection loss, including move history, board position, time control, and clock state.
-- Move delivery acknowledgements with automatic retries; duplicate move packets are safely ignored and acknowledged again.
-- Responsive, pastel chess-room interface.
+### Casual
 
-## How it works
+Choose **Casual** when convenience matters most. The browser can retain your player code and an unfinished game, making it easier to return after a reload or temporary interruption.
 
-The app keeps the original lightweight client-side architecture:
+Casual mode is appropriate for everyday games. It does not add the Secure mode's passphrase and safety-code verification.
 
-| Library | Responsibility |
+### Secure
+
+Choose **Secure** when you want the app to keep no recoverable local record of the match. This is useful for private training sessions, testing opening ideas, or playing a preparation game without leaving a saved game in the app's browser storage.
+
+Secure mode adds:
+
+- **End-to-end encryption** for chess, clock, and chat application packets.
+- **A shared passphrase** of at least 12 characters, entered independently by both players.
+- **A safety-code comparison** that both players must complete before game traffic is unlocked.
+- **Memory-only match state** in the active tab, rather than a saved local game.
+- **Fresh verification after reconnecting**, before play resumes on a newly established encrypted connection.
+
+**Important:** Keep the Secure room open for the entire match. Reloading the page, closing the tab, or closing the browser destroys the in-memory match state. A temporary network interruption can be retried while the tab remains open, but the players must verify the new safety code.
+
+Secure mode is intended for privacy-conscious play, not as an anti-cheat system. It does not hide moves from your opponent, prevent screenshots or external recording, or prevent the opponent from keeping their own notes.
+
+## Start a game
+
+1. Open the home page and select **Casual** or **Secure**.
+2. Open your room and share the player code shown there.
+3. Enter your opponent's code and connect.
+4. Accept the incoming challenge when prompted.
+5. Choose a colour and time control, then play.
+
+For Secure matches, both players must first enter the same passphrase. When the safety-code prompt appears, compare the complete code through a separate trusted channel (for example, a voice call). Confirm only when every digit matches. Repeat this check after every fresh connection, including after a network interruption.
+
+## Chess features
+
+- Legal chess moves, check, checkmate, stalemate, promotion and draw detection.
+- Mouse drag-and-drop, click-to-move, and touch selection.
+- Premoves that execute when they become legal.
+- Preset and custom time controls, with increment or no clock.
+- White, Black or Random colour preference.
+- Move history, last-move highlighting and checked-king highlighting.
+- Square markings and arrows for discussing positions.
+- In-game chat; Secure mode encrypts chat payloads.
+- Draw offers, resignation and rematches with new colour and clock settings.
+- Sound effects with a mute control.
+- Responsive desktop and mobile layout, with light and dark themes.
+
+## Secure-mode design
+
+The current Secure-mode implementation uses the browser Web Crypto API:
+
+| Building block | Purpose |
 | --- | --- |
-| [Chessboard.js](https://chessboardjs.com/) | Board rendering and piece interaction |
-| [Chess.js](https://github.com/jhlywa/chess.js) | Chess rules and game state |
-| [PeerJS](https://peerjs.com/) | Peer-to-peer connection and message transport |
+| Ephemeral P-256 ECDH | Establish fresh shared key material |
+| PBKDF2-HMAC-SHA-256 | Derive key material from the shared passphrase (600,000 iterations) |
+| HKDF-SHA-256 | Derive separate directional encryption keys |
+| AES-256-GCM | Encrypt and authenticate application packets |
+| Per-direction sequence numbers | Reject replayed, duplicated or out-of-order packets |
 
-Each browser maintains its own Chess.js game state. The original PeerJS data connection is tried first. If it fails before opening, the app creates a native RTCPeerConnection and ordered RTCDataChannel directly; its SDP and ICE candidates are exchanged through a second PeerServer signaling WebSocket identity. The native fallback bypasses the PeerJS data-connection wrapper while keeping the existing game packet protocol unchanged.
+The safety code is derived from the fresh key-exchange transcript. The comparison is an important manual check: the players should independently compare the code and both confirm it before the application releases game traffic.
 
-## Game recovery and reliable moves
+### Understand the privacy limits
 
-Recovery is deliberately limited to a game that has actually started and has not ended. During that game, each browser stores its own game ID, move history and position, player colour, time control, clock snapshot, and any move that has not yet been acknowledged. A page reload restores the active board. When the connection returns, one player automatically initiates a reconnect and both browsers exchange snapshots to reconcile the move history and clocks.
+“Memory-only” describes the Secure-mode app's handling of player codes and match state. It is not a promise of forensic erasure, total anonymity, or invisibility on the network.
 
-Moves are assigned a game ID and move number. The receiver applies a move once, saves the updated position, and then acknowledges it. Until that acknowledgement arrives, the sender retries the move. A repeated move is recognised from the stored history and acknowledged again rather than applied twice. This also lets a missed move be recovered after a connection drop or reload.
+The browser, operating system, hosting provider, PeerJS signaling service, and STUN/TURN infrastructure may process or retain connection metadata such as network addresses, connection times, and routing information. End-to-end encryption protects application payloads; it does not conceal who is connecting, their IP addresses, or connection timing.
 
-As soon as a game ends, its recovery snapshot and reconnect timers are cleared. No pre-game challenge or finished result is persisted. Opening a room does not initiate a new match connection to a previous opponent; the only automatic reconnect is recovery of an unfinished game saved on that browser. Rematches are negotiated on the existing live connection. Recovery is browser-local, not cloud backup: each device must retain its site storage and its automatically assigned player code. Clearing site data or changing browsers/devices can remove an active saved match. The clocks continue to account for elapsed time while an active game page is closed; reloading does not pause a timed game.
+The opponent receives the live position and can save their own record. Secure mode cannot stop screen capture, external recording, analysis engines, or other forms of cheating. The project has not been represented as independently security-audited or formally certified. Use a unique passphrase, compare the safety codes carefully, and disconnect if they do not match.
 
-## Direct peer-to-peer networking
+## Connection help
 
-Remote Chess automatically checks local host candidates and server-reflexive candidates from Google and Cloudflare STUN endpoints. It also restores the two TURN relay endpoints published in PeerJS's own default ICE configuration. Direct LAN or internet routes are preferred when available; a TURN candidate is used only when the browser selects a relay path.
+- Keep both browsers open and connected to the internet. Signaling is needed even when both devices are on the same Wi-Fi.
+- Some campus, office, hotel, and guest networks isolate devices or restrict WebRTC. Try another trusted network when possible.
+- A network may require a TURN relay. Whether a relay route is available depends on the configured infrastructure.
+- Do not disable your firewall or browser security protections to make a connection work.
+- In Secure mode, a new connection requires a new safety-code comparison. Do not continue unless the codes match.
 
-If the PeerJS data-connection handshake fails before opening, the app automatically starts a separate native WebRTC implementation. It creates RTCPeerConnection and RTCDataChannel directly, and exchanges SDP offers/answers and ICE candidates over a second PeerServer WebSocket identity. It does not use PeerJS's Peer or DataConnection classes for this fallback, and it keeps the same chess/challenge packet protocol as the primary path.
-
-A TURN relay is not a direct peer-to-peer path: it forwards encrypted WebRTC packets when direct routes cannot work. The built-in PeerJS TURN endpoints use shared public credentials and are best-effort; availability, rate limits, and firewall policy are outside this app's control. If a campus network isolates clients and blocks both direct ICE and the available TURN endpoints, a browser-only app cannot bypass that network policy without another reachable relay service.
-
-PeerServer is still used for presence/signaling only. The native fallback uses its WebSocket message broker to exchange connection descriptions and ICE candidates; the actual game packets flow over the WebRTC data channel, either directly or through the selected TURN relay. The browser logs selected ICE candidate types without logging private IP addresses.
+See [Help and troubleshooting](help.html) for step-by-step guidance.
 
 ## Run locally
 
-Because the app uses browser APIs and loads its libraries from CDNs, serve the repository over HTTP rather than opening the HTML files directly.
+Serve the repository over HTTP rather than opening the HTML files directly:
 
-For example:
-
-```bash
+~~~bash
 python3 -m http.server 8000
-```
+~~~
 
-Then open http://localhost:8000 in your browser.
+Then open [http://localhost:8000](http://localhost:8000). Secure mode requires a secure browser context: HTTPS hosting or localhost. Plain HTTP on a LAN address is not sufficient for the Web Crypto APIs used by the encryption layer.
 
-## Hosting
+## Technology
 
-GitHub Actions deploys the static site to GitHub Pages whenever changes are pushed to `main`. The repository's Pages setting must use **GitHub Actions** as its build and deployment source.
+- **Chess.js** provides legal chess rules and game state.
+- **Chessboard.js** renders the board.
+- **PeerJS** helps discover peers and exchange connection setup information.
+- **WebRTC** carries the live browser-to-browser data channel.
+- **Web Crypto API** provides Secure-mode key agreement, key derivation and authenticated encryption.
 
-> Note: `remotechess.web.app` is a Firebase Hosting subdomain, not a GitHub Pages URL. GitHub Pages publishes this project at the `github.io` address above. Using the `.web.app` address requires access to the Firebase project that owns that site.
+The site is a static browser application. It does not require player accounts or a Remote Chess game-history backend.
 
-Have fun, play fair, and enjoy the game! ♥
+## Project documentation
+
+The detailed player and technical guide is available as [documentation.pdf](documentation.pdf). Its LaTeX source is [documentation.tex](documentation.tex).
+
+---
+
+**Choose Casual for continuity. Choose Secure for a memory-only, encrypted training match.**
