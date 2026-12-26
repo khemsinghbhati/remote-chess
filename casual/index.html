@@ -79,9 +79,22 @@
       var codeElement = document.getElementById('freshRoomCode');
       var copyButton = document.getElementById('copyFreshRoomCodeButton');
       var freshCode = '';
+      var casualPrefix = 'remoteChessCasual:';
 
       try {
-        freshCode = window.localStorage.getItem('remoteChessFreshRoomCode') || '';
+        var legacyKeys = ['myID', 'remoteChessFreshRoomCode', 'remoteChessMuted'];
+        for (var index = 0; index < window.localStorage.length; index += 1) {
+          var key = window.localStorage.key(index);
+          if (key && key.indexOf('remoteChessGame:') === 0) legacyKeys.push(key);
+        }
+        legacyKeys.forEach(function (oldKey) {
+          var value = window.localStorage.getItem(oldKey);
+          if (value === null) return;
+          var newKey = casualPrefix + oldKey;
+          if (window.localStorage.getItem(newKey) === null) window.localStorage.setItem(newKey, value);
+          window.localStorage.removeItem(oldKey);
+        });
+        freshCode = window.localStorage.getItem(casualPrefix + 'remoteChessFreshRoomCode') || '';
       } catch (error) {
         return;
       }
