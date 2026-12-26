@@ -234,7 +234,10 @@
   let lastMove = null;
   let promotionChoice = 'q';
   let drawOfferSent = false;
+  let drawOfferSentPly = null;
   let incomingDrawOffer = false;
+  let incomingDrawOfferPly = null;
+  let resumeRejectedSyncCount = 0;
   let pendingRematchId = null;
   let incomingRematchId = null;
   let nativeSignalSocket = null;
@@ -796,6 +799,7 @@
     e2eePendingPackets = [];
     matchPassphraseInMemory = '';
     const activeConnection = connection;
+    const wasOpen = !!(activeConnection && activeConnection.open);
     if (e2eeSession) {
       try { e2eeSession.destroy(); } catch (error) {}
       e2eeSession = null;
@@ -803,6 +807,47 @@
     setE2eeBanner('error', 'Connection terminated: ' + e2eeSecurityError);
     if (activeConnection) {
       try { activeConnection.close(); } catch (error) {}
+    }
+
+    // Pre-open transports are not guaranteed to emit a close event.
+    if (!wasOpen) {
+      clearConnectionAttemptTimer();
+      clearNativeFallbackWaitTimer();
+      nativeFallbackPending = null;
+      if (activeConnection && activeConnection.isNativeFallback) {
+        nativeConnections.delete(activeConnection.nativeConnectionId);
+      }
+      if (connection === activeConnection) {
+        connection = null;
+        connectionRole = null;
+      }
+      resetE2EETransport(true);
+      gameSyncReady = false;
+      stopResumeRetryLoop();
+      stopMoveRetryLoop();
+      stopHandshakeRetry();
+      pendingChallenge = null;
+      incomingChallenge = null;
+      if (el.incomingChallengePrompt) el.incomingChallengePrompt.hidden = true;
+      if (el.connectButton) el.connectButton.disabled = false;
+
+      if (gameId && gameStarted && !gameOver) {
+        showConnectView();
+        el.toConnectID.value = opponentId;
+        el.toConnectID.readOnly = true;
+        if (el.matchPassphrase) {
+          el.matchPassphrase.value = '';
+          el.matchPassphrase.focus();
+        }
+        if (el.boardHint) {
+          el.boardHint.textContent = 'Your game remains in this tab’s memory. Re-enter the shared passphrase to reconnect.';
+        }
+      } else {
+        showConnectView();
+        if (el.matchPassphrase) el.matchPassphrase.value = '';
+      }
+      updatePreGameControls();
+      updateControlAvailability();
     }
     setConnectionStatus('The encrypted connection failed verification. Reconnect and compare the safety code again.', 'error');
   }
@@ -1302,14 +1347,9 @@
 
   function flushPendingMovePackets() {
     if (!connection || !connection.open || pendingMovePackets.length === 0) return;
-    // A queued move may be resent much later than it was first played.
-    // Refresh its clock snapshot so the receiver does not restart an old clock.
-    const latestClockState = GameClock.snapshot();
-    const clockCapturedAt = Date.now();
+    // Retries preserve the exact post-move clock snapshot captured with the move.
     pendingMovePackets.forEach(function (packet) {
       if (packet.gameId !== gameId) return;
-      packet.clockState = latestClockState;
-      packet.clockCapturedAt = clockCapturedAt;
       sendPacket(packet);
     });
   }
@@ -1519,7 +1559,10 @@
     }
 
     drawOfferSent = false;
+    drawOfferSentPly = null;
     incomingDrawOffer = false;
+    incomingDrawOfferPly = null;
+    resumeRejectedSyncCount = 0;
     el.drawPrompt.hidden = true;
     const detectedTerminal = getTerminalResult();
 
@@ -1816,6 +1859,9 @@
       automaticReconnectTimer = null;
     }
     clearActiveGameSession();
+    matchPassphraseInMemory = '';
+    if (el.matchPassphrase) el.matchPassphrase.value = '';
+    setE2eeBanner('idle', 'Passphrase required to connect.');
     game = new Chess();
     currentPly = 0;
     lastChatMovePly = 0;
@@ -1837,7 +1883,10 @@
     selectedSquare = null;
     lastMove = null;
     drawOfferSent = false;
+    drawOfferSentPly = null;
     incomingDrawOffer = false;
+    incomingDrawOfferPly = null;
+    resumeRejectedSyncCount = 0;
     pendingMovePackets = [];
     opponentId = '';
     promotionChoice = 'q';
@@ -1890,7 +1939,7 @@
   }
 
   function reconnectSavedGameNow() {
-    if (!gameId || !gameStarted || gameOver || !opponentId) return;
+    if (!gameId || !opponentId || (!gameStarted && !gameOver)) return;
     if (connection && connection.open) return;
     if (!peer || !peer.open || peer.destroyed) {
       showToast('The connection service is still reconnecting. Try again shortly.', 'error');
@@ -2609,7 +2658,14 @@
 
   function attachConnection(conn, role) {
     const liveMatchInMemory = !!(gameId && gameStarted && !gameOver);
+    const preservingCompletedMatch = !!(gameOver && gameId &&
+      completedOpponentId && conn.peer === completedOpponentId);
     const expectedOpponentId = opponentId;
+    if (gameOver && gameId && completedOpponentId && conn.peer !== completedOpponentId) {
+      try { conn.close(); } catch (error) {}
+      setConnectionStatus('Only your previous opponent can reconnect to this completed match.', 'error');
+      return;
+    }
     if (liveMatchInMemory && conn.peer !== expectedOpponentId) {
       try { conn.close(); } catch (error) {}
       setConnectionStatus('Reconnect using the original opponent code to resume this match.', 'error');
@@ -2640,7 +2696,8 @@
     clearConnectionAttemptTimer();
     connection = conn;
     connectionRole = role;
-    opponentId = liveMatchInMemory ? expectedOpponentId : (conn.peer || '');
+    opponentId = (liveMatchInMemory || preservingCompletedMatch) ?
+      (preservingCompletedMatch ? completedOpponentId : expectedOpponentId) : (conn.peer || '');
     setConnectionStatus('Connecting…');
 
     let didOpen = false;
@@ -2769,7 +2826,10 @@
       cancelActiveBoardInteractions();
       lastMove = null;
       drawOfferSent = false;
+      drawOfferSentPly = null;
       incomingDrawOffer = false;
+      incomingDrawOfferPly = null;
+      resumeRejectedSyncCount = 0;
       pendingRematchId = null;
       incomingRematchId = null;
       pendingRematchConfig = null;
@@ -2935,6 +2995,11 @@
           );
         } else {
           showGameView();
+          if (opponentId) {
+            el.toConnectID.value = opponentId;
+            el.reconnectNowButton.hidden = false;
+            el.reconnectNowButton.disabled = false;
+          }
         }
       } else {
         showConnectView();
@@ -3320,15 +3385,23 @@
         break;
 
       case 'resume-rejected': {
-        // A browser with no saved game has nothing to reconcile.
         if (!gameId) break;
         if (packet.gameId === gameId && packet.reason === 'game-ended' &&
             ['white', 'black', 'draw'].includes(packet.winner)) {
+          const localHistory = game.history();
+          const nonPositionalEnd = ['draw-agreement', 'resignation', 'timeout', 'external']
+            .includes(packet.resultType);
+          const remoteExtendsLocal = Array.isArray(packet.history) &&
+            isHistoryPrefix(localHistory, packet.history);
+          const localHasOneRacedMove = nonPositionalEnd && Array.isArray(packet.history) &&
+            isHistoryPrefix(packet.history, localHistory) &&
+            localHistory.length - packet.history.length === 1;
+
           let candidate = null;
           let valid = Array.isArray(packet.history) && typeof packet.fen === 'string' &&
             packet.fen.length <= 120 && packet.history.length <= 600 &&
             packet.currentPly === packet.history.length &&
-            isHistoryPrefix(game.history(), packet.history);
+            (remoteExtendsLocal || localHasOneRacedMove);
           if (valid) {
             candidate = new Chess();
             for (const san of packet.history) {
@@ -3341,6 +3414,7 @@
           }
           const terminal = valid ? getTerminalResult(candidate) : null;
           if (valid && (!terminal || terminal.winner === packet.winner)) {
+            resumeRejectedSyncCount = 0;
             cancelActiveBoardInteractions();
             game = candidate;
             currentPly = packet.history.length;
@@ -3350,16 +3424,24 @@
             selectedSquare = null;
             pendingPremove = null;
             applyFinalClockPacket(packet);
-            finishGame(packet.winner, getLocalResultMessage(packet.winner, terminal, packet.resultType), false, true,
-              terminal ? 'position-terminal' : 'external');
+            finishGame(
+              packet.winner,
+              getLocalResultMessage(packet.winner, terminal, packet.resultType),
+              false,
+              !localHasOneRacedMove,
+              terminal ? 'position-terminal' : (packet.resultType || 'external')
+            );
             try {
               if (board) setBoardPosition(game.fen(), false);
               updateHighlights();
             } catch (error) {
               console.error('Could not render the recovered terminal position:', error);
             }
-          } else {
+          } else if (resumeRejectedSyncCount < 2) {
+            resumeRejectedSyncCount += 1;
             sendPacket({ type: 'sync-request', gameId: gameId });
+          } else {
+            setConnectionStatus('Could not reconcile the final game state automatically.', 'error');
           }
         } else {
           setConnectionStatus(
@@ -3382,14 +3464,25 @@
 
       case 'draw-offer':
         if (gameStarted && !gameOver && packet.gameId === gameId && !incomingDrawOffer) {
-          if (drawOfferSent) {
-            // Simultaneous offers are mutual agreement; both sides will accept.
-            if (sendPacket({ type: 'draw-accept', gameId: gameId })) {
+          const offerPly = Number.isInteger(packet.offerPly) ? packet.offerPly : currentPly;
+          // Offers only apply to the exact position in which they were created.
+          if (offerPly !== currentPly) {
+            if (offerPly < currentPly) {
+              sendPacket({ type: 'draw-decline', gameId: gameId, offerPly: offerPly });
+            } else {
+              sendPacket({ type: 'sync-request', gameId: gameId });
+            }
+            break;
+          }
+          if (drawOfferSent && drawOfferSentPly === offerPly) {
+            // Simultaneous offers for the same position are mutual agreement.
+            if (sendPacket({ type: 'draw-accept', gameId: gameId, offerPly: offerPly })) {
               finishGame('draw', 'You both offered a draw. Good game!', false, false, 'draw-agreement');
               break;
             }
           }
           incomingDrawOffer = true;
+          incomingDrawOfferPly = offerPly;
           el.drawPrompt.hidden = false;
           pingAndBounce(el.drawPrompt);
           showToast('Your friend offered a draw.');
@@ -3399,13 +3492,19 @@
 
       case 'draw-accept':
         if (gameStarted && !gameOver && packet.gameId === gameId && drawOfferSent) {
-          finishGame('draw', 'Draw agreed. Good game!', false, false, 'draw-agreement');
+          const acceptedPly = Number.isInteger(packet.offerPly) ?
+            packet.offerPly : drawOfferSentPly;
+          if (acceptedPly === drawOfferSentPly && currentPly === drawOfferSentPly) {
+            finishGame('draw', 'Draw agreed. Good game!', false, false, 'draw-agreement');
+          }
         }
         break;
 
       case 'draw-decline':
         if (!gameStarted || gameOver || packet.gameId !== gameId || !drawOfferSent) break;
+        if (Number.isInteger(packet.offerPly) && packet.offerPly !== drawOfferSentPly) break;
         drawOfferSent = false;
+        drawOfferSentPly = null;
         el.drawButton.disabled = gameOver;
         pingAndBounce(el.drawButton);
         addChatMessage('Remote Chess', 'Your draw offer was declined.', 'system');
@@ -3626,10 +3725,12 @@
     stopResumeRetryLoop();
     if (drawOfferSent) {
       drawOfferSent = false;
+      drawOfferSentPly = null;
       updateControlAvailability();
     }
     if (incomingDrawOffer) {
       incomingDrawOffer = false;
+      incomingDrawOfferPly = null;
       el.drawPrompt.hidden = true;
       addChatMessage('Remote Chess', 'Your friend withdrew the draw offer by playing a move.', 'system');
     }
@@ -3687,10 +3788,15 @@
         });
       } else {
         gameSyncReady = true;
+        clockAwaitingReconciliation = false;
+        resumeRejectedSyncCount = 0;
         stopResumeRetryLoop();
+        setConnectionStatus('Connected securely.', 'success');
         if (status === 'remote-newer' || status === 'same') {
           addChatMessage('Remote Chess', 'The board and clocks were synchronised.', 'system');
         }
+        updateGameUi();
+        updateControlAvailability();
         tryExecutePendingPremove();
       }
       return;
@@ -3727,9 +3833,13 @@
     const latestMove = verboseHistory.length ? verboseHistory[verboseHistory.length - 1] : null;
     lastMove = latestMove ? { from: latestMove.from, to: latestMove.to } : null;
     selectedSquare = null;
+    clockAwaitingReconciliation = false;
+    resumeRejectedSyncCount = 0;
+    setConnectionStatus('Connected securely.', 'success');
     if (board) setBoardPosition(game.fen());
     updateHighlights();
     updateGameUi();
+    updateControlAvailability();
     persistGameSession();
     addChatMessage('Remote Chess', 'The board was resynchronised.', 'system');
     tryExecutePendingPremove();
@@ -4223,6 +4333,14 @@
     cleanupMousePieceDrag(gesture);
     if (distance < BOARD_DRAG_THRESHOLD) {
       processSquareTap(gesture.square);
+    } else if (isPlayersTurn()) {
+      const piece = game.get(gesture.square);
+      if (piece && piece.color === sideCode(myColour) &&
+          game.moves({ square: gesture.square }).length === 0) {
+        if (!showCheckResolutionFeedback()) {
+          showToast('That piece has no legal move in this position.');
+        }
+      }
     }
   }
 
@@ -4572,12 +4690,18 @@
     selectedSquare = null;
     clearHoverHighlights();
     if (incomingDrawOffer) {
-      sendPacket({ type: 'draw-decline', gameId: gameId });
+      sendPacket({
+        type: 'draw-decline',
+        gameId: gameId,
+        offerPly: incomingDrawOfferPly
+      });
       incomingDrawOffer = false;
+      incomingDrawOfferPly = null;
       el.drawPrompt.hidden = true;
     }
     if (drawOfferSent) {
       drawOfferSent = false;
+      drawOfferSentPly = null;
       updateControlAvailability();
     }
     enqueueReliableMove({
@@ -4926,7 +5050,10 @@
       pendingMovePackets = [];
     }
     drawOfferSent = false;
+    drawOfferSentPly = null;
     incomingDrawOffer = false;
+    incomingDrawOfferPly = null;
+    resumeRejectedSyncCount = 0;
     el.drawPrompt.hidden = true;
     el.rematchPrompt.hidden = true;
     el.rematchButton.hidden = false;
@@ -5049,8 +5176,10 @@
 
   function offerDraw() {
     if (!gameStarted || gameOver || drawOfferSent) return;
-    if (sendPacket({ type: 'draw-offer', gameId: gameId })) {
+    const offerPly = currentPly;
+    if (sendPacket({ type: 'draw-offer', gameId: gameId, offerPly: offerPly })) {
       drawOfferSent = true;
+      drawOfferSentPly = offerPly;
       el.drawButton.disabled = true;
       addChatMessage('Remote Chess', 'You offered a draw.', 'system');
       showToast('Draw offer sent.');
@@ -5060,16 +5189,22 @@
   function acceptDraw() {
     if (!incomingDrawOffer || !gameStarted || gameOver ||
         !connection || !connection.open) return;
-    if (!sendPacket({ type: 'draw-accept', gameId: gameId })) return;
+    const offerPly = incomingDrawOfferPly;
+    if (!Number.isInteger(offerPly) || offerPly !== currentPly ||
+        !sendPacket({ type: 'draw-accept', gameId: gameId, offerPly: offerPly })) return;
     incomingDrawOffer = false;
+    incomingDrawOfferPly = null;
+    el.drawPrompt.hidden = true;
     finishGame('draw', 'Draw agreed. Good game!', false, false, 'draw-agreement');
   }
 
   function declineDraw() {
     if (!incomingDrawOffer) return;
+    const offerPly = incomingDrawOfferPly;
     incomingDrawOffer = false;
+    incomingDrawOfferPly = null;
     el.drawPrompt.hidden = true;
-    sendPacket({ type: 'draw-decline', gameId: gameId });
+    sendPacket({ type: 'draw-decline', gameId: gameId, offerPly: offerPly });
     addChatMessage('Remote Chess', 'You declined the draw offer.', 'system');
   }
 
@@ -5149,6 +5284,10 @@
   function cancelE2EEVerification() {
     // The connection close handler may no longer own this connection by the
     // time closeActiveConnection() closes it, so release all pre-game locks here.
+    if (!(gameId && gameStarted && !gameOver)) {
+      matchPassphraseInMemory = '';
+      if (el.matchPassphrase) el.matchPassphrase.value = '';
+    }
     clearConnectionAttemptTimer();
     pendingChallenge = null;
     incomingChallenge = null;
@@ -5309,7 +5448,10 @@
     lastMove = null;
     selectedSquare = null;
     drawOfferSent = false;
+    drawOfferSentPly = null;
     incomingDrawOffer = false;
+    incomingDrawOfferPly = null;
+    resumeRejectedSyncCount = 0;
     promotionChoice = 'q';
     el.gameLayout.classList.remove('game-over');
     el.gameOverCard.hidden = true;
@@ -5837,15 +5979,17 @@
         conn.close();
         return;
       }
+      if (gameOver && gameId && completedOpponentId && conn.peer !== completedOpponentId) {
+        conn.close();
+        return;
+      }
       if (connection && connection !== conn) {
-        if ((connection.open || connection.isNativeFallback) &&
-            gameOver && !gameStarted) {
+        if (gameOver && !gameStarted &&
+            conn.peer === (completedOpponentId || opponentId)) {
           const completedConnection = connection;
           connection = null;
           connectionRole = null;
           try { completedConnection.close(); } catch (error) {}
-          clearActiveGameSession();
-          opponentId = '';
         } else if (connectionRole === 'outgoing' && connection.peer === conn.peer) {
           // The same deterministic glare rule applies whether either
           // PeerJS channel is still pending or both have already opened.
