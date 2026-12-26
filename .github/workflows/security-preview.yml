@@ -1,4 +1,4 @@
-name: Security branch validation and preview
+name: Security branch validation and GitHub Pages preview
 
 on:
   push:
