@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f5ed">
+  <meta name="description" content="Play a friendly game of chess online with Remote Chess.">
+  <title>Remote Chess — Your chess room</title>
+  
+  <link rel="stylesheet" href="../vendor/chessboard-1.0.0.css">
+  <link rel="stylesheet" href="style.css">
+  <script src="../vendor/jquery.min.js"></script>
+  <script src="../vendor/chessboard-1.0.0.js"></script>
+  <script src="../vendor/chess.min.js"></script>
+  <script src="../vendor/peerjs.min.js"></script>
+</head>
+<body class="app-page">
+  <div class="app-shell">
+    <header class="app-header">
+      <a class="brand" href="index.html" aria-label="Remote Chess home">
+        <span class="brand-mark" aria-hidden="true">♞</span>
+        <span>remote<span class="brand-soft">chess</span></span>
+      </a>
+      <div class="header-actions">
+        <span class="connection-pill" id="connectionPill"><i></i><span id="connectionPillText">Connecting…</span></span>
+        <a class="text-link" href="help.html">Help</a>
+        <button class="button button-danger-quiet button-small action-feedback" id="resetRoomButton" type="button"
+                title="Disconnect, generate a new player code, and return home"
+                aria-label="Reset connection, generate a new player code, and return home">↻ Reset room</button>
+        <a class="button button-quiet button-small" href="index.html">Home</a>
+      </div>
+    </header>
+
+    <main>
+      <section class="connect-panel card" id="connectPanel">
+        <div class="connect-intro">
+          <div class="eyebrow"><span class="eyebrow-dot"></span> YOUR CHESS ROOM</div>
+          <h1>Your chess room is <span class="heading-highlight">yours.</span></h1>
+          <p>Your unique player code is assigned automatically. Share it with a friend, or enter their code below to connect.</p>
+        </div>
+
+        <div class="player-code-card">
+          <div>
+            <span class="small-label">YOUR AUTOMATIC PLAYER CODE</span>
+            <strong id="playerID">Assigning your code…</strong>
+          </div>
+          <button class="button button-soft button-small" id="copyIDButton" type="button" disabled>Copy code</button>
+        </div>
+
+        <section class="time-setup-card" id="timeSetupPanel" aria-labelledby="timeSetupTitle">
+          <div class="time-setup-heading">
+            <div>
+              <span class="small-label">BEFORE THE GAME</span>
+              <h2 id="timeSetupTitle">Choose your time control</h2>
+            </div>
+            <span class="time-setup-icon" aria-hidden="true">⏱</span>
+          </div>
+          <div class="colour-choice">
+            <label for="preferredColour">Preferred colour</label>
+            <select id="preferredColour" class="colour-select">
+              <option value="white">White</option>
+              <option value="black">Black</option>
+              <option value="random">Random</option>
+            </select>
+          </div>
+          <div class="time-presets" role="group" aria-label="Preset chess time controls">
+            <button class="preset-button" type="button" data-min="1" data-inc="0" aria-pressed="false">1 + 0</button>
+            <button class="preset-button active" type="button" data-min="3" data-inc="2" aria-pressed="true">3 + 2</button>
+            <button class="preset-button" type="button" data-min="5" data-inc="0" aria-pressed="false">5 + 0</button>
+            <button class="preset-button" type="button" data-min="10" data-inc="0" aria-pressed="false">10 + 0</button>
+            <button class="preset-button" type="button" data-min="15" data-inc="10" aria-pressed="false">15 + 10</button>
+            <button class="preset-button" type="button" data-min="0" data-inc="0" aria-pressed="false">No clock</button>
+            <button class="preset-button custom-preset-button" id="customTimeButton" type="button" aria-pressed="false">Custom</button>
+          </div>
+          <div class="custom-time-fields" id="customTimeFields" hidden>
+            <label>Minutes
+              <input id="customMinutes" type="number" min="1" max="180" step="1" value="5" inputmode="numeric">
+            </label>
+            <label>Increment (seconds)
+              <input id="customIncrement" type="number" min="0" max="60" step="1" value="3" inputmode="numeric">
+            </label>
+            <button class="button button-soft button-small" id="applyCustomTime" type="button">Apply custom time</button>
+            <p class="field-help" id="customTimeError" role="alert">Choose 1–180 minutes and an increment from 0–60 seconds.</p>
+          </div>
+          <div class="time-setup-footer">
+            <span id="selectedTimeLabel">Selected: 3 minutes + 2 seconds per move</span>
+            <span class="time-setup-note">These settings will be included with your challenge.</span>
+          </div>
+        </section>
+
+        <form id="connectForm" class="connect-form" novalidate>
+          <label for="toConnectID">Your friend's player code</label>
+          <div class="input-row">
+            <input type="text" id="toConnectID" maxlength="64" minlength="1" pattern="[A-Za-z0-9]{1,64}"
+                   placeholder="Enter their code" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+            <button class="button button-primary action-feedback" id="connectButton" type="submit">Connect <span aria-hidden="true">→</span></button>
+          </div>
+          <p class="field-help" id="connectError" role="alert">Enter the player code your friend shared with you.</p>
+        </form>
+
+        <div class="prompt-card challenge-prompt" id="incomingChallengePrompt" hidden>
+          <p><strong id="incomingChallengeTitle">A friend wants to play.</strong><br><span id="incomingChallengeDetails"></span></p>
+          <div class="prompt-actions">
+            <button class="button button-primary button-small action-feedback" id="acceptChallengeButton" type="button">Accept challenge</button>
+            <button class="button button-quiet button-small action-feedback" id="declineChallengeButton" type="button">Decline</button>
+          </div>
+        </div>
+
+        <div class="connect-hint">
+          <span class="hint-icon" aria-hidden="true">☀</span>
+          <p><strong>How to start:</strong> your code is created automatically. Share it with a friend, or enter their code above to send a challenge.</p>
+        </div>
+        <p class="connection-message" id="connectionStatus" role="status" aria-live="polite">Getting your room ready…</p>
+      </section>
+
+      <section class="game-shell" id="gameShell" hidden>
+        <div class="game-heading">
+          <div>
+            <div class="eyebrow"><span class="eyebrow-dot"></span> THE GAME IS ON</div>
+            <h1>A friendly little <span class="heading-highlight">showdown.</span></h1>
+          </div>
+        </div>
+
+        <div class="game-layout">
+          <section class="board-card card" aria-label="Chess game">
+            <div class="player-strip opponent-strip">
+              <div class="player-avatar avatar-lilac" aria-hidden="true">♟</div>
+              <div class="player-details"><strong id="opponentLabel">Opponent</strong><span id="opponentColour">Black</span></div>
+              <time class="chess-clock" id="opponent-clock" aria-label="Opponent remaining time">03:00</time>
+              <span class="player-tag">FRIEND</span>
+            </div>
+
+            <div class="board-frame">
+              <div id="myBoard" aria-label="Chessboard"></div>
+              <div class="board-game-overlay" id="boardGameOverlay" hidden>
+                <div class="board-overlay-panel">
+                  <div class="prompt-card" id="rematchPrompt" hidden>
+                    <p><strong>Your friend wants a rematch!</strong><br><span id="rematchDetails"></span></p>
+                    <div class="prompt-actions">
+                      <button class="button button-primary button-small action-feedback" id="acceptRematchButton" type="button">Accept rematch</button>
+                      <button class="button button-quiet button-small action-feedback" id="declineRematchButton" type="button">Decline</button>
+                    </div>
+                  </div>
+                  <div class="game-over-card" id="gameOverCard" hidden>
+                    <div class="game-over-icon" aria-hidden="true">🏆</div>
+                    <strong id="gameOverTitle">Game over</strong>
+                    <p id="gameOverMessage">That was a lovely game.</p>
+                    <button class="button button-primary button-full action-feedback" id="rematchButton" type="button">Play another?</button>
+                    <button class="button button-quiet button-full action-feedback" id="viewBoardButton" type="button">View final board</button>
+                    <button class="button button-danger-quiet button-full action-feedback" id="backToRoomButton" type="button">Back to room</button>
+                    <div class="rematch-setup-panel" id="rematchSetupPanel" hidden>
+                      <h3>Set up the next game</h3>
+                      <div class="colour-choice">
+                        <label for="rematchColourPreference">Preferred colour</label>
+                        <select id="rematchColourPreference" class="colour-select">
+                          <option value="white">White</option>
+                          <option value="black">Black</option>
+                          <option value="random">Random</option>
+                        </select>
+                      </div>
+                      <div class="time-presets" role="group" aria-label="Rematch time controls">
+                        <button class="preset-button" type="button" data-rematch-min="1" data-rematch-inc="0" aria-pressed="false">1 + 0</button>
+                        <button class="preset-button active" type="button" data-rematch-min="3" data-rematch-inc="2" aria-pressed="true">3 + 2</button>
+                        <button class="preset-button" type="button" data-rematch-min="5" data-rematch-inc="0" aria-pressed="false">5 + 0</button>
+                        <button class="preset-button" type="button" data-rematch-min="10" data-rematch-inc="0" aria-pressed="false">10 + 0</button>
+                        <button class="preset-button" type="button" data-rematch-min="15" data-rematch-inc="10" aria-pressed="false">15 + 10</button>
+                        <button class="preset-button" type="button" data-rematch-min="0" data-rematch-inc="0" aria-pressed="false">No clock</button>
+                        <button class="preset-button custom-preset-button" id="rematchCustomTimeButton" type="button" aria-pressed="false">Custom</button>
+                      </div>
+                      <div class="custom-time-fields" id="rematchCustomTimeFields" hidden>
+                        <label>Minutes
+                          <input id="rematchCustomMinutes" type="number" min="1" max="180" step="1" value="5" inputmode="numeric">
+                        </label>
+                        <label>Increment (seconds)
+                          <input id="rematchCustomIncrement" type="number" min="0" max="60" step="1" value="3" inputmode="numeric">
+                        </label>
+                        <button class="button button-soft button-small" id="rematchApplyCustomTime" type="button">Apply custom time</button>
+                        <p class="field-help" id="rematchCustomTimeError" role="alert">Choose 1–180 minutes and an increment from 0–60 seconds.</p>
+                      </div>
+                      <div class="time-setup-footer">
+                        <span id="rematchSelectedTimeLabel">Selected: 3 minutes + 2 seconds per move</span>
+                      </div>
+                      <div class="prompt-actions rematch-setup-actions">
+                        <button class="button button-primary button-small action-feedback" id="sendRematchButton" type="button">Send rematch offer</button>
+                        <button class="button button-quiet button-small action-feedback" id="cancelRematchSetupButton" type="button">Cancel</button>
+                      </div>
+                    </div>
+                    <p class="rematch-status" id="rematchStatus" aria-live="polite"></p>
+                  </div>
+                </div>
+              </div>
+              <button class="button button-soft button-small action-feedback show-result-button" id="showResultButton" type="button" hidden>Show result</button>
+            </div>
+
+            <div class="player-strip you-strip">
+              <div class="player-avatar avatar-mint" aria-hidden="true">♞</div>
+              <div class="player-details"><strong id="youLabel">You</strong><span id="yourColour">White</span></div>
+              <time class="chess-clock" id="player-clock" aria-label="Your remaining time">03:00</time>
+              <span class="player-tag you-tag">YOU</span>
+            </div>
+
+            <div class="board-foot">
+              <span id="moveCount">Move 1</span>
+              <span class="board-foot-note"><i></i> <span id="boardHint">Tap a piece, then a square to move.</span></span>
+              <button class="button button-danger-quiet button-small action-feedback" id="abandonSavedGameButton" type="button" hidden>Leave saved game</button>
+              <button class="button button-soft button-small action-feedback" id="reconnectNowButton" type="button" hidden>Reconnect now</button>
+            </div>
+
+
+            <div class="promotion-panel" id="promotionPanel">
+              <span>Promote your pawn to:</span>
+              <button type="button" data-promotion="q" aria-pressed="true" title="Queen">♕</button>
+              <button type="button" data-promotion="r" aria-pressed="false" title="Rook">♖</button>
+              <button type="button" data-promotion="b" aria-pressed="false" title="Bishop">♗</button>
+              <button type="button" data-promotion="n" aria-pressed="false" title="Knight">♘</button>
+            </div>
+          </section>
+
+          <aside class="side-column">
+            <section class="card moves-card" aria-label="Move list">
+              <div class="card-heading moves-heading">
+                <div><span class="small-label">GAME HISTORY</span><h2>Moves</h2></div>
+                <span class="move-total" id="moveTotal">0 moves</span>
+              </div>
+              <div class="move-list" id="moveList" role="log" aria-live="polite" aria-label="Moves played">
+                <div class="move-list-empty">Moves will appear here.</div>
+              </div>
+            </section>
+            <section class="card controls-card">
+              <div class="card-heading">
+                <div><span class="small-label">GAME CONTROLS</span><h2>Keep it friendly</h2></div>
+                <button class="sound-toggle button button-quiet button-small" id="soundToggleButton" type="button" aria-pressed="true" title="Mute game sounds">🔊 Sound on</button>
+              </div>
+              <div class="control-buttons">
+                <button class="button button-soft action-feedback" id="drawButton" type="button"><span aria-hidden="true">🤝</span> Offer a draw</button>
+                <button class="button button-danger-quiet action-feedback" id="resignButton" type="button"><span aria-hidden="true">🏳</span> Resign</button>
+              </div>
+              <div class="prompt-card" id="drawPrompt" hidden>
+                <p><strong>Your friend offered a draw.</strong><br>Happy to call it even?</p>
+                <div class="prompt-actions">
+                  <button class="button button-primary button-small action-feedback" id="acceptDrawButton" type="button">Accept</button>
+                  <button class="button button-quiet button-small action-feedback" id="declineDrawButton" type="button">Not yet</button>
+                </div>
+              </div>
+
+            </section>
+
+            <section class="card chat-card">
+              <div class="card-heading chat-heading">
+                <div><span class="small-label">A LITTLE CHAT</span><h2>Say hello <span aria-hidden="true">💬</span></h2></div>
+                <span class="chat-online"><i></i> live</span>
+              </div>
+              <div class="chat-log" id="chatLog" role="log" aria-live="polite" aria-relevant="additions">
+                <div class="chat-welcome"><span aria-hidden="true">☘</span><p>Your chat lives here. Be kind, have fun!</p></div>
+              </div>
+              <form class="chat-form" id="chatForm">
+                <label class="visually-hidden" for="chatInput">Write a message</label>
+                <input id="chatInput" type="text" maxlength="500" placeholder="Write a message…" autocomplete="off">
+                <button class="send-button" type="submit" aria-label="Send message">➤</button>
+              </form>
+            </section>
+          </aside>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <span>Made for friends who love a good game.</span>
+      <span class="footer-heart" aria-hidden="true">♥</span>
+      <span>Play fair. Have fun.</span>
+    </footer>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="connecter.js"></script>
+</body>
+</html>

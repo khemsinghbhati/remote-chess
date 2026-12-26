@@ -1,71 +1,143 @@
-name: Deploy to GitHub Pages
+name: Build and deploy Remote Chess
 
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - documentation.pdf
   pull_request:
     branches: [main]
-  workflow_run:
-    workflows: ["Security branch validation and GitHub Pages preview"]
-    types: [completed]
-    branches: [Security]
   workflow_dispatch:
 
-concurrency:
-  group: remote-chess-github-pages
-  cancel-in-progress: false
-
-permissions:
-  contents: read
-
 jobs:
-  validate:
-    name: Validate JavaScript
+  build:
+    name: Validate and build the single root site
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - name: Check out repository
+      - name: Check out main
         uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
       - name: Check JavaScript syntax
-        run: node --check connecter.js
+        run: |
+          node --check connecter.js
+          node --check e2ee.js
+          node --check theme.js
+          node --check landing.js
+          node --check casual/connecter.js
+          node --check tests/e2ee-smoke-test.cjs
+          node --check tests/security-regression-check.cjs
+
+      - name: Test E2EE key exchange and packet protection
+        run: node tests/e2ee-smoke-test.cjs
+
+      - name: Check security lifecycle regression guards
+        run: node tests/security-regression-check.cjs
+
+      - name: Check both mode routes and storage boundaries
+        run: |
+          grep -Fq "roomLink.href = secure ? 'connect.html' : 'casual/connect.html';" landing.js
+          grep -Fq 'id="matchPassphrase"' connect.html
+          ! grep -Fq 'id="matchPassphrase"' casual/connect.html
+          grep -Fq '../vendor/peerjs.min.js' casual/connect.html
+          grep -Fq "const CASUAL_STORAGE_PREFIX = 'remoteChessCasual:';" casual/connecter.js
+          grep -Fq 'return CASUAL_STORAGE_PREFIX + key;' casual/connecter.js
+          grep -Fq "var CASUAL_STORAGE_PREFIX = 'remoteChessCasual:';" landing.js
+
+      - name: Check local script and stylesheet assets
+        run: |
+          if grep -Ein '(src|href)="https?://' index.html connect.html help.html casual/index.html casual/connect.html casual/help.html; then
+            echo "Unexpected remote script or stylesheet URL found."
+            exit 1
+          fi
+
+      - name: Verify documentation sources are present
+        if: github.event_name == 'pull_request'
+        run: |
+          test -s documentation.tex
+          test -s documentation.pdf
+
+      - name: Install LaTeX toolchain
+        if: github.event_name != 'pull_request'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y latexmk texlive-latex-extra texlive-fonts-recommended poppler-utils
+
+      - name: Build project documentation
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p build
+          latexmk -pdf -interaction=nonstopmode -halt-on-error -outdir=build documentation.tex
+          cp build/documentation.pdf documentation.pdf
+          pdfinfo documentation.pdf | head -15
+          pdftotext documentation.pdf - | grep -q "Choose a mode"
+
+      - name: Commit regenerated PDF on main when needed
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          if ! git diff --quiet -- documentation.pdf; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add documentation.pdf
+            git commit -m "docs: regenerate project guide PDF"
+            git push origin HEAD:main
+          else
+            echo "Documentation PDF is already up to date."
+          fi
+
+      - name: Verify root-only Pages layout
+        run: |
+          mkdir -p dist
+          rsync -a --exclude='.git/' --exclude='.github/' --exclude='build/' --exclude='dist/' --exclude='tests/' ./ dist/
+          test -f dist/index.html
+          test -f dist/connect.html
+          test -f dist/documentation.pdf
+          test -f dist/casual/connect.html
+          test ! -d dist/security
+          echo "The root site contains both modes. No Security sub-site is assembled."
+
+      - name: Save built site for deployment
+        uses: actions/upload-artifact@v4
+        with:
+          name: remote-chess-pages-site
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
 
   deploy:
-    name: Publish production and Security preview
-    if: github.event_name != 'pull_request' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
-    needs: validate
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    name: Publish GitHub Pages at the root URL
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    concurrency:
+      group: remote-chess-github-pages
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       pages: write
       id-token: write
-    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: \${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Check out production source
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          path: main
-
-      - name: Check out Security preview source
-        uses: actions/checkout@v4
-        with:
-          ref: Security
-          path: security-source
-
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
-      - name: Build combined site
-        run: |
-          mkdir -p dist/security
-          rsync -a --exclude='.git' --exclude='.github' main/ dist/
-          rsync -a --exclude='.git' --exclude='.github' security-source/ dist/security/
-          test -f dist/index.html
-          test -f dist/security/index.html
+      - name: Download the built root site
+        uses: actions/download-artifact@v4
+        with:
+          name: remote-chess-pages-site
+          path: dist
 
-      - name: Upload static site
+      - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist

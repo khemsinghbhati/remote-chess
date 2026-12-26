@@ -3,25 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f8f5ed">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://0.peerjs.com wss://0.peerjs.com; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta name="theme-color" content="#f5f7f2">
   <meta name="description" content="Play a friendly game of chess online with Remote Chess.">
   <title>Remote Chess — Your chess room</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="https://unpkg.com/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.css"
-        crossorigin="anonymous">
+  <link rel="stylesheet" href="vendor/chessboard-1.0.0.css">
   <link rel="stylesheet" href="style.css">
-  <script src="https://code.jquery.com/jquery-3.5.1.min.js"
-          integrity="sha256-9/aliU8dGd2tb6OSsuzixeV4y/faTqgFtohetphbbj0="
-          crossorigin="anonymous"></script>
-  <script src="https://unpkg.com/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.js"
-          integrity="sha384-8Vi8VHwn3vjQ9eUHUxex3JSN/NFqUg3QbPyX8kWyb93+8AC/pPWTzj+nHtbC5bxD"
-          crossorigin="anonymous"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.2/chess.js"
-          integrity="sha384-s3XgLpvmHyscVpijnseAmye819Ee3yaGa8NxstkJVyA6nuDFjt59u1QvuEl/mecz"
-          crossorigin="anonymous"></script>
-  <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
+  <script src="vendor/jquery.min.js"></script>
+  <script src="vendor/chessboard-1.0.0.js"></script>
+  <script src="vendor/chess.min.js"></script>
+  <script src="vendor/peerjs.min.js"></script>
 </head>
 <body class="app-page">
   <div class="app-shell">
@@ -33,6 +24,7 @@
       <div class="header-actions">
         <span class="connection-pill" id="connectionPill"><i></i><span id="connectionPillText">Connecting…</span></span>
         <a class="text-link" href="help.html">Help</a>
+        <button class="button button-quiet button-small theme-toggle" type="button" data-theme-toggle aria-pressed="false">☾ Dark mode</button>
         <button class="button button-danger-quiet button-small action-feedback" id="resetRoomButton" type="button"
                 title="Disconnect, generate a new player code, and return home"
                 aria-label="Reset connection, generate a new player code, and return home">↻ Reset room</button>
@@ -43,14 +35,14 @@
     <main>
       <section class="connect-panel card" id="connectPanel">
         <div class="connect-intro">
-          <div class="eyebrow"><span class="eyebrow-dot"></span> YOUR CHESS ROOM</div>
-          <h1>Your chess room is <span class="heading-highlight">yours.</span></h1>
-          <p>Your unique player code is assigned automatically. Share it with a friend, or enter their code below to connect.</p>
+          <div class="eyebrow"><span class="eyebrow-dot"></span> SECURE CHESS ROOM</div>
+          <h1>Connect privately.</h1>
+          <p>Share your player code with your opponent, then verify the encrypted connection together.</p>
         </div>
 
         <div class="player-code-card">
           <div>
-            <span class="small-label">YOUR AUTOMATIC PLAYER CODE</span>
+            <span class="small-label">YOUR ROOM CODE</span>
             <strong id="playerID">Assigning your code…</strong>
           </div>
           <button class="button button-soft button-small" id="copyIDButton" type="button" disabled>Copy code</button>
@@ -59,8 +51,7 @@
         <section class="time-setup-card" id="timeSetupPanel" aria-labelledby="timeSetupTitle">
           <div class="time-setup-heading">
             <div>
-              <span class="small-label">BEFORE THE GAME</span>
-              <h2 id="timeSetupTitle">Choose your time control</h2>
+              <h2 id="timeSetupTitle">Time control and colour</h2>
             </div>
             <span class="time-setup-icon" aria-hidden="true">⏱</span>
           </div>
@@ -93,7 +84,24 @@
           </div>
           <div class="time-setup-footer">
             <span id="selectedTimeLabel">Selected: 3 minutes + 2 seconds per move</span>
-            <span class="time-setup-note">These settings will be included with your challenge.</span>
+          </div>
+        </section>
+
+        <section class="e2ee-controls" aria-labelledby="e2eeControlsTitle">
+          <div class="e2ee-controls-heading">
+            <div>
+              <span class="small-label">PRIVATE MATCH</span>
+              <h2 id="e2eeControlsTitle">End-to-end encryption</h2>
+            </div>
+            <span class="e2ee-lock" aria-hidden="true">🔒</span>
+          </div>
+          <label for="matchPassphrase">Shared secret passphrase</label>
+          <input type="password" id="matchPassphrase" minlength="12" maxlength="256"
+                 placeholder="Use the same strong phrase on both devices"
+                 autocomplete="off" autocapitalize="none" spellcheck="false">
+          <p class="security-help">Use the same unique passphrase (12+ characters) on both devices. After connecting, compare the safety code through a separate trusted channel. This match stays in this tab's memory; do not reload or close the tab.</p>
+          <div class="e2ee-banner e2ee-idle" id="e2eeStatusBanner" aria-live="polite">
+            Passphrase required to connect.
           </div>
         </section>
 
@@ -115,19 +123,12 @@
           </div>
         </div>
 
-        <div class="connect-hint">
-          <span class="hint-icon" aria-hidden="true">☀</span>
-          <p><strong>How to start:</strong> your code is created automatically. Share it with a friend, or enter their code above to send a challenge.</p>
-        </div>
         <p class="connection-message" id="connectionStatus" role="status" aria-live="polite">Getting your room ready…</p>
       </section>
 
       <section class="game-shell" id="gameShell" hidden>
         <div class="game-heading">
-          <div>
-            <div class="eyebrow"><span class="eyebrow-dot"></span> THE GAME IS ON</div>
-            <h1>A friendly little <span class="heading-highlight">showdown.</span></h1>
-          </div>
+          <div class="secure-game-pill"><span aria-hidden="true">🔒</span> End-to-end encrypted</div>
         </div>
 
         <div class="game-layout">
@@ -210,8 +211,8 @@
 
             <div class="board-foot">
               <span id="moveCount">Move 1</span>
-              <span class="board-foot-note"><i></i> <span id="boardHint">Tap a piece, then a square to move.</span></span>
-              <button class="button button-danger-quiet button-small action-feedback" id="abandonSavedGameButton" type="button" hidden>Leave saved game</button>
+              <span class="board-foot-note"><i></i> <span id="boardHint"></span></span>
+              <button class="button button-danger-quiet button-small action-feedback" id="abandonSavedGameButton" type="button" hidden>Leave game</button>
               <button class="button button-soft button-small action-feedback" id="reconnectNowButton" type="button" hidden>Reconnect now</button>
             </div>
 
@@ -237,7 +238,7 @@
             </section>
             <section class="card controls-card">
               <div class="card-heading">
-                <div><span class="small-label">GAME CONTROLS</span><h2>Keep it friendly</h2></div>
+                <h2>Controls</h2>
                 <button class="sound-toggle button button-quiet button-small" id="soundToggleButton" type="button" aria-pressed="true" title="Mute game sounds">🔊 Sound on</button>
               </div>
               <div class="control-buttons">
@@ -256,11 +257,11 @@
 
             <section class="card chat-card">
               <div class="card-heading chat-heading">
-                <div><span class="small-label">A LITTLE CHAT</span><h2>Say hello <span aria-hidden="true">💬</span></h2></div>
+                <h2>Encrypted chat</h2>
                 <span class="chat-online"><i></i> live</span>
               </div>
               <div class="chat-log" id="chatLog" role="log" aria-live="polite" aria-relevant="additions">
-                <div class="chat-welcome"><span aria-hidden="true">☘</span><p>Your chat lives here. Be kind, have fun!</p></div>
+                <div class="chat-welcome"><span aria-hidden="true">🔒</span><p>The app does not save this chat as a conversation history.</p></div>
               </div>
               <form class="chat-form" id="chatForm">
                 <label class="visually-hidden" for="chatInput">Write a message</label>
@@ -274,13 +275,33 @@
     </main>
 
     <footer class="app-footer">
-      <span>Made for friends who love a good game.</span>
+      <span>Secure mode · Encrypted game traffic · Match held in this tab's memory.</span>
       <span class="footer-heart" aria-hidden="true">♥</span>
       <span>Play fair. Have fun.</span>
     </footer>
   </div>
 
+  <div class="e2ee-modal-backdrop" id="e2eeVerificationControls" role="dialog" aria-modal="true" aria-labelledby="safetyCodeTitle" hidden>
+    <div class="e2ee-modal card">
+      <span class="small-label">VERIFY CONNECTION</span>
+      <h2 id="safetyCodeTitle">Confirm safety code</h2>
+      <p class="security-help">Check that your friend sees the exact same code before confirming.</p>
+      <strong class="safety-code-value" id="e2eeSafetyCode">----</strong>
+      <div class="prompt-actions">
+        <button class="button button-primary button-small" id="e2eeConfirmButton" type="button" disabled>
+          Codes match — unlock
+        </button>
+        <button class="button button-danger-quiet button-small" id="e2eeCancelButton" type="button">
+          Disconnect
+        </button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="theme.js"></script>
+  <script src="remote-chess-config.js"></script>
+  <script src="e2ee.js"></script>
   <script src="connecter.js"></script>
 </body>
 </html>

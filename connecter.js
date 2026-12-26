@@ -18,15 +18,38 @@
     return;
   }
 
+  // Secure mode is unconditionally Zero-Trace: player IDs and match data are memory-only.
+  const zeroTraceModeActive = true;
+  function isPrivateGameStorageKey(key) {
+    return key === 'myID' || key === 'remoteChessFreshRoomCode' ||
+      (typeof key === 'string' && key.indexOf('remoteChessGame:') === 0);
+  }
+  function clearZeroTraceStorageArtifacts() {
+    try {
+      window.localStorage.removeItem('myID');
+      window.localStorage.removeItem('remoteChessFreshRoomCode');
+      const keys = [];
+      for (let index = 0; index < window.localStorage.length; index += 1) {
+        const key = window.localStorage.key(index);
+        if (key && key.indexOf('remoteChessGame:') === 0) keys.push(key);
+      }
+      keys.forEach(function (key) { window.localStorage.removeItem(key); });
+    } catch (error) {
+      console.warn('Could not clear saved chess data for Zero-Trace Mode:', error);
+    }
+  }
   function storageGet(key) {
+    if (zeroTraceModeActive && isPrivateGameStorageKey(key)) return null;
     try { return window.localStorage.getItem(key); } catch (error) { return null; }
   }
   function storageSet(key, value) {
+    if (zeroTraceModeActive && isPrivateGameStorageKey(key)) return false;
     try { window.localStorage.setItem(key, value); return true; } catch (error) { return false; }
   }
   function storageRemove(key) {
     try { window.localStorage.removeItem(key); return true; } catch (error) { return false; }
   }
+  if (zeroTraceModeActive) clearZeroTraceStorageArtifacts();
 
   let playerId = (storageGet('myID') || '').trim();
   const validPlayerCode = /^[A-Za-z0-9]{1,12}$/.test(playerId);
@@ -59,6 +82,12 @@
 
   const el = {
     playerID: document.getElementById('playerID'),
+    matchPassphrase: document.getElementById('matchPassphrase'),
+    e2eeStatusBanner: document.getElementById('e2eeStatusBanner'),
+    e2eeVerificationControls: document.getElementById('e2eeVerificationControls'),
+    e2eeSafetyCode: document.getElementById('e2eeSafetyCode'),
+    e2eeConfirmButton: document.getElementById('e2eeConfirmButton'),
+    e2eeCancelButton: document.getElementById('e2eeCancelButton'),
     copyIDButton: document.getElementById('copyIDButton'),
     timePresets: document.querySelectorAll('.preset-button[data-min]'),
     customTimeButton: document.getElementById('customTimeButton'),
@@ -172,6 +201,25 @@
   let savedGameRestoreAttempted = false;
   let playerIdAllocationAttempts = 0;
   let gameResult = null;
+  let e2eeSession = null;
+  let e2eeInitPromise = null;
+  let e2eeVerified = false;
+  let e2eePeerHelloReceived = false;
+  let e2eePeerReady = false;
+  let e2eeLocalConfirmed = false;
+  let e2eePeerConfirmed = false;
+  let e2eeHelloSent = false;
+  let e2eeHelloSending = false;
+  let e2eeGeneration = 0;
+  let e2eeSecurityError = '';
+  let e2eeSendChain = Promise.resolve();
+  let e2eeReceiveChain = Promise.resolve();
+  let e2eePendingPackets = [];
+  const MAX_E2EE_PENDING_PACKETS = 200;
+  // Kept only in this tab's memory so a temporary network interruption can
+  // establish a fresh E2EE session without asking the user to retype the phrase.
+  // It is never written to localStorage, sessionStorage, cookies, or a server.
+  let matchPassphraseInMemory = '';
   let lastChatMovePly = 0;
   let gameOverResultChatLogged = false;
   const GAME_SESSION_VERSION = 1;
@@ -186,7 +234,10 @@
   let lastMove = null;
   let promotionChoice = 'q';
   let drawOfferSent = false;
+  let drawOfferSentPly = null;
   let incomingDrawOffer = false;
+  let incomingDrawOfferPly = null;
+  let resumeRejectedSyncCount = 0;
   let pendingRematchId = null;
   let incomingRematchId = null;
   let nativeSignalSocket = null;
@@ -224,7 +275,6 @@
   let activeBoardTouch = null;
   let interactionRevision = 0;
   let automaticReconnectAttempts = 0;
-  const MAX_AUTOMATIC_RECONNECT_ATTEMPTS = 8;
   const BOARD_DRAG_THRESHOLD = 16;
   let selectedTimeControl = { minutes: 3, increment: 2 };
   let rematchTimeControl = { minutes: 3, increment: 2 };
@@ -268,13 +318,15 @@
   }
 
   function updatePreGameControls() {
+    const liveMatchInMemory = !!(gameId && gameStarted && !gameOver);
     const handshakePending = !!(connection && connection.open &&
       activeMatchToken && !gameStarted && !gameOver);
     const locked = !!(pendingChallenge || incomingChallenge || handshakePending || gameStarted);
     el.timePresets.forEach(function (button) { button.disabled = locked; });
     el.customTimeButton.disabled = locked;
     el.preferredColour.disabled = locked;
-    el.toConnectID.disabled = locked;
+    el.toConnectID.readOnly = liveMatchInMemory;
+    el.toConnectID.disabled = locked && !liveMatchInMemory;
     if (locked) el.customTimeFields.hidden = true;
   }
 
@@ -318,16 +370,6 @@
   }
 
   const SoundFX = (function () {
-    const root = 'https://images.chesscomfiles.com/chess-themes/sounds/_MP3_/default/';
-    const urls = {
-      move: root + 'move-self.mp3',
-      capture: root + 'capture.mp3',
-      castle: root + 'castle.mp3',
-      check: root + 'move-check.mp3',
-      gameOver: root + 'game-end.mp3',
-      chat: root + 'notify.mp3',
-      ping: root + 'notify.mp3'
-    };
     const fallbackNotes = {
       move: [440],
       capture: [220, 165],
@@ -344,45 +386,29 @@
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
       if (!AudioContextClass) return null;
       if (!audioContext) audioContext = new AudioContextClass();
-      if (audioContext.state === 'suspended') {
-        audioContext.resume().catch(function () {});
-      }
+      if (audioContext.state === 'suspended') audioContext.resume().catch(function () {});
       return audioContext;
     }
 
-    function fallbackTone(name) {
+    function play(name) {
+      if (muted) return;
       const ctx = context();
-      if (!ctx || ctx.state !== 'running' || muted) return;
+      if (!ctx || ctx.state !== 'running') return;
       const notes = fallbackNotes[name] || fallbackNotes.move;
       notes.forEach(function (frequency, index) {
         const oscillator = ctx.createOscillator();
         const gain = ctx.createGain();
         const start = ctx.currentTime + index * 0.085;
-        oscillator.type = 'triangle';
+        oscillator.type = name === 'check' ? 'triangle' : 'sine';
         oscillator.frequency.setValueAtTime(frequency, start);
         gain.gain.setValueAtTime(0.0001, start);
-        gain.gain.exponentialRampToValueAtTime(0.16, start + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.10, start + 0.012);
         gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.17);
         oscillator.connect(gain);
         gain.connect(ctx.destination);
         oscillator.start(start);
         oscillator.stop(start + 0.18);
       });
-    }
-
-    function play(name) {
-      if (muted || !urls[name]) return;
-      try {
-        const audio = new Audio(urls[name]);
-        audio.preload = 'auto';
-        audio.volume = 0.55;
-        const promise = audio.play();
-        if (promise && typeof promise.catch === 'function') {
-          promise.catch(function () { fallbackTone(name); });
-        }
-      } catch (error) {
-        fallbackTone(name);
-      }
     }
 
     function renderToggle() {
@@ -393,9 +419,7 @@
     }
 
     return {
-      unlock: function () {
-        if (!muted) context();
-      },
+      unlock: function () { if (!muted) context(); },
       toggle: function () {
         muted = !muted;
         storageSet('remoteChessMuted', muted ? 'true' : 'false');
@@ -413,9 +437,10 @@
       },
       playGameOver: function () { play('gameOver'); },
       playChatNotification: function () { play('chat'); },
-      playPing: function () { fallbackTone('ping'); }
+      playPing: function () { play('ping'); }
     };
   }());
+
 
   function bounceElement(element) {
     if (!element) return;
@@ -733,9 +758,334 @@
     el.gameOverMessage.textContent = message;
     el.moveCount.textContent = 'Game over';
     el.boardHint.textContent = 'That was a good game. Fancy another?';
-    el.rematchButton.disabled = !(connection && connection.open);
+    el.rematchButton.disabled = !(connection && connection.open && e2eeVerified);
     el.rematchStatus.textContent = '';
     presentGameOverCard();
+  }
+
+  function setE2eeBanner(state, message) {
+    if (!el.e2eeStatusBanner) return;
+    el.e2eeStatusBanner.className = 'e2ee-banner e2ee-' + state;
+    el.e2eeStatusBanner.textContent = message;
+  }
+
+  function resetE2EETransport(preserveError) {
+    e2eeGeneration += 1;
+    if (e2eeSession) {
+      try { e2eeSession.destroy(); } catch (error) {}
+    }
+    e2eeSession = null;
+    e2eeInitPromise = null;
+    e2eeVerified = false;
+    e2eePeerHelloReceived = false;
+    e2eePeerReady = false;
+    e2eeLocalConfirmed = false;
+    e2eePeerConfirmed = false;
+    e2eeHelloSent = false;
+    e2eeHelloSending = false;
+    e2eeSendChain = Promise.resolve();
+    e2eeReceiveChain = Promise.resolve();
+    e2eePendingPackets = [];
+    if (!preserveError) e2eeSecurityError = '';
+    if (el.e2eeVerificationControls) el.e2eeVerificationControls.hidden = true;
+    if (el.e2eeConfirmButton) el.e2eeConfirmButton.disabled = true;
+  }
+
+  function abortSecurityViolation(reason) {
+    if (e2eeSecurityError) return;
+    e2eeSecurityError = safeText(String(reason || 'Unknown security error'), 240);
+    console.error('Remote Chess security abort:', e2eeSecurityError);
+    e2eeVerified = false;
+    e2eePendingPackets = [];
+    matchPassphraseInMemory = '';
+    const activeConnection = connection;
+    const wasOpen = !!(activeConnection && activeConnection.open);
+    if (e2eeSession) {
+      try { e2eeSession.destroy(); } catch (error) {}
+      e2eeSession = null;
+    }
+    setE2eeBanner('error', 'Connection terminated: ' + e2eeSecurityError);
+    if (activeConnection) {
+      try { activeConnection.close(); } catch (error) {}
+    }
+
+    // Pre-open transports are not guaranteed to emit a close event.
+    if (!wasOpen) {
+      clearConnectionAttemptTimer();
+      clearNativeFallbackWaitTimer();
+      nativeFallbackPending = null;
+      if (activeConnection && activeConnection.isNativeFallback) {
+        nativeConnections.delete(activeConnection.nativeConnectionId);
+      }
+      if (connection === activeConnection) {
+        connection = null;
+        connectionRole = null;
+      }
+      resetE2EETransport(true);
+      gameSyncReady = false;
+      stopResumeRetryLoop();
+      stopMoveRetryLoop();
+      stopHandshakeRetry();
+      pendingChallenge = null;
+      incomingChallenge = null;
+      if (el.incomingChallengePrompt) el.incomingChallengePrompt.hidden = true;
+      if (el.connectButton) el.connectButton.disabled = false;
+
+      if (gameId && gameStarted && !gameOver) {
+        showConnectView();
+        el.toConnectID.value = opponentId;
+        el.toConnectID.readOnly = true;
+        if (el.matchPassphrase) {
+          el.matchPassphrase.value = '';
+          el.matchPassphrase.focus();
+        }
+        if (el.boardHint) {
+          el.boardHint.textContent = 'Your game remains in this tab’s memory. Re-enter the shared passphrase to reconnect.';
+        }
+      } else {
+        showConnectView();
+        if (el.matchPassphrase) el.matchPassphrase.value = '';
+      }
+      updatePreGameControls();
+      updateControlAvailability();
+    }
+    setConnectionStatus('The encrypted connection failed verification. Reconnect and compare the safety code again.', 'error');
+  }
+
+  function getActiveMatchPassphrase() {
+    const entered = el.matchPassphrase ? el.matchPassphrase.value.trim() : '';
+    if (entered.length > 0) {
+      if (entered.length >= 12) matchPassphraseInMemory = entered;
+      return entered;
+    }
+    return matchPassphraseInMemory;
+  }
+
+  function beginE2EEHandshake(conn) {
+    resetE2EETransport(false);
+    const generation = e2eeGeneration;
+    const passphrase = getActiveMatchPassphrase();
+    if (passphrase.length < 12) {
+      abortSecurityViolation('Enter the same passphrase (at least 12 characters) on both devices before connecting.');
+      return;
+    }
+    if (!window.ChessE2EE || typeof window.ChessE2EE.createSession !== 'function') {
+      abortSecurityViolation('The local E2EE engine did not load.');
+      return;
+    }
+    setE2eeBanner('pending', 'Establishing encrypted link…');
+    e2eeInitPromise = window.ChessE2EE.createSession(passphrase).then(function (session) {
+      if (generation !== e2eeGeneration || connection !== conn) {
+        session.destroy();
+        return null;
+      }
+      e2eeSession = session;
+      if (conn.open) sendE2EEHello(conn, generation);
+      return session;
+    }).catch(function (error) {
+      if (connection !== conn || generation !== e2eeGeneration) return null;
+      abortSecurityViolation(error && error.message ? error.message : 'Could not initialize Web Crypto.');
+      return null;
+    });
+  }
+
+  function sendE2EEHello(conn, generation) {
+    if (e2eeHelloSent || e2eeHelloSending) return;
+    const currentGeneration = typeof generation === 'number' ? generation : e2eeGeneration;
+    const sessionPromise = e2eeInitPromise;
+    e2eeHelloSending = true;
+    Promise.resolve(sessionPromise).then(function (session) {
+      if (!session || currentGeneration !== e2eeGeneration ||
+          connection !== conn || !conn.open || e2eeHelloSent) {
+        if (currentGeneration === e2eeGeneration) e2eeHelloSending = false;
+        return;
+      }
+      conn.send({ type: 'e2ee-hello', pub: session.getPublicKeyBase64() });
+      e2eeHelloSent = true;
+      e2eeHelloSending = false;
+    }).catch(function (error) {
+      if (connection !== conn || currentGeneration !== e2eeGeneration) return;
+      e2eeHelloSending = false;
+      abortSecurityViolation(error && error.message ? error.message : 'Could not send ECDH hello.');
+    });
+  }
+
+  function sendEncryptedHandshakePacket(packet, conn) {
+    const activeConnection = conn || connection;
+    const generation = e2eeGeneration;
+    const activeSession = e2eeSession;
+    e2eeSendChain = e2eeSendChain.then(async function () {
+      if (!activeConnection || connection !== activeConnection || !activeConnection.open ||
+          generation !== e2eeGeneration || !activeSession || !activeSession.isReady()) return;
+      const envelope = await activeSession.encryptPacket(packet);
+      if (connection === activeConnection && activeConnection.open && generation === e2eeGeneration) {
+        activeConnection.send(envelope);
+      }
+    }).catch(function (error) {
+      if (connection !== activeConnection || generation !== e2eeGeneration) return;
+      abortSecurityViolation('Encryption failed: ' + (error && error.message ? error.message : 'unknown error'));
+    });
+    return e2eeSendChain;
+  }
+
+  function queueEncryptedApplicationPacket(packet, conn) {
+    const activeConnection = conn || connection;
+    const generation = e2eeGeneration;
+    const activeSession = e2eeSession;
+    e2eeSendChain = e2eeSendChain.then(async function () {
+      if (!activeConnection || connection !== activeConnection || !activeConnection.open ||
+          generation !== e2eeGeneration || !e2eeVerified || !activeSession) return;
+      const envelope = await activeSession.encryptPacket(packet);
+      if (connection === activeConnection && activeConnection.open && generation === e2eeGeneration && e2eeVerified) {
+        activeConnection.send(envelope);
+      }
+    }).catch(function (error) {
+      if (connection !== activeConnection || generation !== e2eeGeneration) return;
+      abortSecurityViolation('Encrypted send failed: ' + (error && error.message ? error.message : 'unknown error'));
+    });
+    return e2eeSendChain;
+  }
+
+  function flushE2EEQueue() {
+    if (!e2eeVerified || !connection || !connection.open) return Promise.resolve();
+    const activeConnection = connection;
+    const queued = e2eePendingPackets.splice(0, e2eePendingPackets.length);
+    queued.forEach(function (packet) {
+      queueEncryptedApplicationPacket(packet, activeConnection);
+    });
+    setE2eeBanner('verified', 'Verified & encrypted');
+    return e2eeSendChain;
+  }
+
+  function startPendingChallengeTimeout(conn) {
+    clearConnectionAttemptTimer();
+    if (!conn || connection !== conn || !conn.open ||
+        connectionRole !== 'outgoing' || !pendingChallenge || !e2eeVerified) return;
+
+    connectionAttemptTimer = window.setTimeout(function () {
+      if (connection === conn && pendingChallenge && e2eeVerified) {
+        failPendingConnection(
+          conn,
+          'Your friend did not respond to the challenge. You can send another one.'
+        );
+      }
+    }, 60000);
+  }
+
+  function resumeMatchAfterE2EE() {
+    if (!connection || !connection.open || !e2eeVerified) return;
+
+    if (gameOver && gameId && completedGameId === gameId &&
+        completedOpponentId === opponentId && gameResult) {
+      el.rematchButton.disabled = false;
+      el.rematchStatus.textContent = '';
+      setConnectionStatus('Connected securely.', 'success');
+      sendPacket({
+        type: 'resume-rejected',
+        gameId: gameId,
+        reason: 'game-ended',
+        winner: gameResult.winner,
+        resultType: gameResult.resultType || 'external',
+        message: gameResult.message,
+        fen: game.fen(),
+        history: game.history(),
+        currentPly: currentPly,
+        timeControl: { minutes: selectedTimeControl.minutes, increment: selectedTimeControl.increment },
+        clockState: GameClock.snapshot()
+      });
+      return;
+    }
+
+    if (gameId && gameStarted && !gameOver && opponentId === connection.peer) {
+      setConnectionStatus('Syncing board and clocks…', 'ready');
+      if (el.boardHint) el.boardHint.textContent = 'Syncing board and clocks…';
+      startResumeRetryLoop();
+      flushPendingMovePackets();
+      startMoveRetryLoop();
+      updateControlAvailability();
+    }
+  }
+
+  function completeE2EEVerification() {
+    if (e2eeVerified || !e2eeLocalConfirmed || !e2eePeerConfirmed || !e2eePeerReady) return;
+    e2eeVerified = true;
+    if (el.matchPassphrase) el.matchPassphrase.value = '';
+    if (el.e2eeVerificationControls) el.e2eeVerificationControls.hidden = true;
+    if (el.e2eeSafetyCode) el.e2eeSafetyCode.textContent = '----';
+    if (el.e2eeConfirmButton) el.e2eeConfirmButton.disabled = true;
+    const verifiedConnection = connection;
+    flushE2EEQueue().then(function () {
+      startPendingChallengeTimeout(verifiedConnection);
+    });
+    resumeMatchAfterE2EE();
+    updateControlAvailability();
+  }
+
+  async function handleEncryptedTransport(conn, rawPacket, generation) {
+    const currentGeneration = typeof generation === 'number' ? generation : e2eeGeneration;
+    if (connection !== conn || currentGeneration !== e2eeGeneration) return;
+    if (!rawPacket || typeof rawPacket !== 'object') throw new Error('Malformed data-channel packet');
+    const sessionPromise = e2eeInitPromise;
+    const session = await sessionPromise;
+    if (connection !== conn || currentGeneration !== e2eeGeneration) return;
+    if (!session) throw new Error('E2EE session initialization failed');
+
+    if (rawPacket.type === 'e2ee-hello') {
+      if (e2eePeerHelloReceived || e2eeVerified) throw new Error('Duplicate ECDH hello rejected');
+      const safetyCode = await session.establish(rawPacket.pub);
+      if (connection !== conn || currentGeneration !== e2eeGeneration) return;
+      e2eePeerHelloReceived = true;
+      if (el.e2eeSafetyCode) el.e2eeSafetyCode.textContent = safetyCode;
+      if (el.e2eeVerificationControls) el.e2eeVerificationControls.hidden = false;
+      setE2eeBanner('pending', 'Compare the safety code with your friend.');
+      await sendEncryptedHandshakePacket({ type: 'e2ee-ready' }, conn);
+      if (connection !== conn || currentGeneration !== e2eeGeneration) return;
+      return;
+    }
+
+    if (rawPacket.type !== 'e2ee-msg') {
+      throw new Error('Rejected unencrypted game packet: ' + safeText(rawPacket.type || 'unknown', 40));
+    }
+    let packet;
+    try {
+      packet = await session.decryptPacket(rawPacket);
+    } catch (error) {
+      if (connection !== conn || currentGeneration !== e2eeGeneration) return;
+      throw new Error(e2eePeerReady ?
+        'Encrypted packet authentication or sequence check failed' :
+        'Passphrase mismatch or tampered key-confirmation packet');
+    }
+    if (connection !== conn || currentGeneration !== e2eeGeneration) return;
+    if (!packet || typeof packet !== 'object' || typeof packet.type !== 'string') {
+      throw new Error('Malformed decrypted packet');
+    }
+    if (packet.type === 'e2ee-ready') {
+      if (!e2eePeerHelloReceived || e2eePeerReady) throw new Error('Unexpected E2EE key confirmation');
+      e2eePeerReady = true;
+      if (el.e2eeConfirmButton) el.e2eeConfirmButton.disabled = false;
+      setE2eeBanner('pending', 'Passphrase matched. Confirm safety code.');
+      return;
+    }
+    if (packet.type === 'e2ee-confirm') {
+      if (!e2eePeerReady || e2eePeerConfirmed) throw new Error('Unexpected safety-code confirmation');
+      e2eePeerConfirmed = true;
+      completeE2EEVerification();
+      if (!e2eeVerified) {
+        setE2eeBanner('pending', 'Your friend confirmed the safety code. Waiting for your confirmation.');
+      }
+      return;
+    }
+    if (!e2eeVerified) throw new Error('Received game data before both players verified the safety code');
+    handlePacket(packet);
+  }
+
+  function confirmE2EESafetyCode() {
+    if (!e2eePeerReady || !e2eeSession || !e2eeSession.isReady() || e2eeLocalConfirmed) return;
+    e2eeLocalConfirmed = true;
+    if (el.e2eeConfirmButton) el.e2eeConfirmButton.disabled = true;
+    setE2eeBanner('pending', 'You confirmed the safety code. Waiting for your friend to confirm…');
+    sendEncryptedHandshakePacket({ type: 'e2ee-confirm' }, connection);
+    completeE2EEVerification();
   }
 
   function sendPacket(packet) {
@@ -743,14 +1093,16 @@
       showToast('Your connection is not ready yet.', 'error');
       return false;
     }
-    try {
-      connection.send(packet);
+    if (!e2eeVerified) {
+      if (e2eePendingPackets.length >= MAX_E2EE_PENDING_PACKETS) {
+        abortSecurityViolation('Too many messages were queued while encryption was unverified');
+        return false;
+      }
+      e2eePendingPackets.push(packet);
       return true;
-    } catch (error) {
-      console.error('Could not send peer message:', error);
-      setConnectionStatus('The connection was interrupted. Please reconnect.', 'error');
-      return false;
     }
+    queueEncryptedApplicationPacket(packet, connection);
+    return true;
   }
 
   function stopGameEndRetry() {
@@ -958,9 +1310,12 @@
         stopHandshakeRetry();
         return;
       }
-      if (current.type === 'game-start') {
-        current.clockState = GameClock.snapshot();
-        current.clockCapturedAt = Date.now();
+      if (current.type === 'game-start' && currentPly === 0) {
+        const snapshot = GameClock.snapshot();
+        if (snapshot && snapshot.activeColor === 'w') {
+          current.clockState = snapshot;
+          current.clockCapturedAt = Date.now();
+        }
       }
       sendPacket(current);
     }, 1000);
@@ -995,14 +1350,9 @@
 
   function flushPendingMovePackets() {
     if (!connection || !connection.open || pendingMovePackets.length === 0) return;
-    // A queued move may be resent much later than it was first played.
-    // Refresh its clock snapshot so the receiver does not restart an old clock.
-    const latestClockState = GameClock.snapshot();
-    const clockCapturedAt = Date.now();
+    // Retries preserve the exact post-move clock snapshot captured with the move.
     pendingMovePackets.forEach(function (packet) {
       if (packet.gameId !== gameId) return;
-      packet.clockState = latestClockState;
-      packet.clockCapturedAt = clockCapturedAt;
       sendPacket(packet);
     });
   }
@@ -1019,6 +1369,10 @@
   }
 
   function persistGameSession() {
+    if (zeroTraceModeActive) {
+      savedGameSession = null;
+      return false;
+    }
     // Tick explicitly before reading or writing a recovery snapshot. snapshot()
     // itself is now pure and cannot fire timeout handling as a side effect.
     if (gameStarted && !gameOver && GameClock.isRunning()) GameClock.tick();
@@ -1208,7 +1562,10 @@
     }
 
     drawOfferSent = false;
+    drawOfferSentPly = null;
     incomingDrawOffer = false;
+    incomingDrawOfferPly = null;
+    resumeRejectedSyncCount = 0;
     el.drawPrompt.hidden = true;
     const detectedTerminal = getTerminalResult();
 
@@ -1292,8 +1649,13 @@
         sendPacket({ type: 'state', gameId: gameId, snapshot: createGameSnapshot() });
       }
       if (status === 'terminal' || gameOver) {
+        const wasSynced = gameSyncReady;
         gameSyncReady = true;
         stopResumeRetryLoop();
+        if (!wasSynced) {
+          setConnectionStatus('Connected securely.', 'success');
+          addChatMessage('Remote Chess', 'Reconnected securely. Board and clocks synced.', 'system');
+        }
         updateControlAvailability();
         return;
       }
@@ -1311,8 +1673,13 @@
     if (!gameStarted && !gameOver && lastRematchId) {
       sendHandshakeWithRetry({ type: 'rematch-ready', protocol: 4, gameId: gameId, requestId: lastRematchId });
     }
+    const wasSynced = gameSyncReady;
     gameSyncReady = true;
     stopResumeRetryLoop();
+    if (!wasSynced) {
+      setConnectionStatus('Connected securely.', 'success');
+      addChatMessage('Remote Chess', 'Reconnected securely. Board and clocks synced.', 'system');
+    }
     flushPendingMovePackets();
     startMoveRetryLoop();
     if (gameStarted && !gameOver) {
@@ -1323,6 +1690,7 @@
   }
 
   function restoreSavedGame() {
+    if (zeroTraceModeActive) return false;
     let snapshot = null;
     try {
       const raw = storageGet(GAME_SESSION_STORAGE_KEY);
@@ -1361,18 +1729,18 @@
       el.abandonSavedGameButton.hidden = false;
       el.reconnectNowButton.hidden = false;
       el.reconnectNowButton.disabled = false;
-      setConnectionStatus('Your saved game is restored. Waiting for your friend to reconnect…', 'ready');
+      setConnectionStatus('Waiting for your friend to reconnect…', 'ready');
       el.boardHint.textContent = clockAwaitingReconciliation ?
         'Your clock expired while offline. The game is paused until your friend reconnects and the moves are reconciled.' :
-        'Waiting for your friend to reconnect. You can leave this saved game at any time.';
+        'Waiting for your friend to reconnect. You can reconnect manually.';
     } else {
       setConnectionStatus(
-        'Your saved position is restored. Reconnecting with ' + opponentId + '…',
+        'Reconnecting with ' + opponentId + '…',
         'ready'
       );
       el.boardHint.textContent = clockAwaitingReconciliation ?
         'Your clock expired while offline. It is paused until the other board confirms the final position.' :
-        'Your saved game is safe. Reconnecting to continue…';
+        'Your match remains in this tab’s memory. Reconnecting…';
     }
     startSessionPersistence();
     startMoveRetryLoop();
@@ -1389,14 +1757,10 @@
       el.boardHint.textContent = 'Waiting for your friend to reconnect. You can also reconnect manually.';
       return;
     }
-    if (automaticReconnectAttempts >= MAX_AUTOMATIC_RECONNECT_ATTEMPTS) {
-      el.abandonSavedGameButton.hidden = false;
-      el.boardHint.textContent = 'Automatic reconnection paused. You can keep this saved game or leave it.';
-      setConnectionStatus('Could not reconnect automatically. Your unfinished game is still saved.', 'error');
-      return;
-    }
+    // Keep retrying while this in-memory game is active. Back off to 20s to
+    // avoid hammering PeerServer during a long outage, but never give up.
     const wait = Number.isFinite(delay) ? delay :
-      Math.min(1200 * Math.pow(2, automaticReconnectAttempts), 20000);
+      Math.min(1200 * Math.pow(2, Math.min(automaticReconnectAttempts, 5)), 20000);
     automaticReconnectTimer = window.setTimeout(function () {
       automaticReconnectTimer = null;
       if (connection && connection.open) return;
@@ -1483,7 +1847,9 @@
     el.showResultButton.hidden = true;
   }
 
-  function resetMatchForRoom() {
+  function resetMatchForRoom(options) {
+    const preserveVerifiedConnection = !!(options && options.preserveVerifiedConnection &&
+      connection && connection.open && e2eeVerified);
     if (gameOverOverlayTimer !== null) {
       window.clearTimeout(gameOverOverlayTimer);
       gameOverOverlayTimer = null;
@@ -1498,6 +1864,13 @@
       automaticReconnectTimer = null;
     }
     clearActiveGameSession();
+    if (!preserveVerifiedConnection) {
+      matchPassphraseInMemory = '';
+      if (el.matchPassphrase) el.matchPassphrase.value = '';
+      setE2eeBanner('idle', 'Passphrase required to connect.');
+    } else {
+      setE2eeBanner('verified', 'Verified & encrypted');
+    }
     game = new Chess();
     currentPly = 0;
     lastChatMovePly = 0;
@@ -1519,7 +1892,10 @@
     selectedSquare = null;
     lastMove = null;
     drawOfferSent = false;
+    drawOfferSentPly = null;
     incomingDrawOffer = false;
+    incomingDrawOfferPly = null;
+    resumeRejectedSyncCount = 0;
     pendingMovePackets = [];
     opponentId = '';
     promotionChoice = 'q';
@@ -1561,28 +1937,18 @@
 
   function backToRoom() {
     if (!gameOver) return;
-    const oldConnection = connection;
-    connection = null;
-    connectionRole = null;
+    closeActiveConnection(null);
     resetMatchForRoom();
-    if (oldConnection) {
-      try { oldConnection.close(); } catch (error) {}
-    }
   }
 
   function leaveSavedGame() {
-    const oldConnection = connection;
-    connection = null;
-    connectionRole = null;
+    closeActiveConnection(null);
     resetMatchForRoom();
-    if (oldConnection) {
-      try { oldConnection.close(); } catch (error) {}
-    }
-    showToast('The saved game was abandoned. You are back in your room.');
+    showToast('The game was left. You are back in your room.');
   }
 
   function reconnectSavedGameNow() {
-    if (!gameId || !gameStarted || gameOver || !opponentId) return;
+    if (!gameId || !opponentId || (!gameStarted && !gameOver)) return;
     if (connection && connection.open) return;
     if (!peer || !peer.open || peer.destroyed) {
       showToast('The connection service is still reconnecting. Try again shortly.', 'error');
@@ -1599,7 +1965,7 @@
     }, 1200);
   }
 
-  function resetRoomAndReturnHome() {
+  async function resetRoomAndReturnHome() {
     if (isRoomResetting) return;
     if (!window.confirm(
       'Reset this room, disconnect from your friend, generate a new player code, and return to the home screen?'
@@ -1614,12 +1980,12 @@
     const oldPlayerId = playerId;
     const oldConnection = connection;
     const oldPeer = peer;
+    matchPassphraseInMemory = '';
 
-    // Notify an active opponent before disconnecting so their saved match is
-    // cleared too; this is a room reset, not a resignation or a chess result.
-    if (oldConnection && oldConnection.open && gameId) {
-      sendPacket({ type: 'room-reset', gameId: gameId });
-    }
+    // Stop retransmission loops, then finish the encrypted room-reset packet
+    // before the connection and E2EE session are cleared.
+    const roomResetPacket = oldConnection && oldConnection.open && gameId ?
+      { type: 'room-reset', gameId: gameId } : null;
 
     gameStarted = false;
     gameOver = true;
@@ -1653,10 +2019,11 @@
       nativeSignalHeartbeatTimer = null;
     }
 
-    // Detach global references before closing transports so their close
-    // callbacks cannot restart recovery for the room being abandoned.
-    connection = null;
-    connectionRole = null;
+    // Complete the final encrypted notification before tearing down the peer.
+    await closeActiveConnection(roomResetPacket);
+
+    // Detach peer references before closing signaling so its callbacks cannot
+    // restart recovery for the room being abandoned.
     peer = null;
     nativeSignalDisabled = true;
     nativeSignalReady = false;
@@ -1685,7 +2052,6 @@
     }
 
     window.setTimeout(function () {
-      try { if (oldConnection) oldConnection.close(); } catch (error) {}
       nativeConnections.forEach(function (nativeConnection) {
         try { nativeConnection.close(); } catch (error) {}
       });
@@ -1693,7 +2059,7 @@
       try { if (oldSignalSocket) oldSignalSocket.close(); } catch (error) {}
       try { if (oldPeer) oldPeer.destroy(); } catch (error) {}
       window.location.assign('index.html');
-    }, oldConnection && oldConnection.open ? 180 : 0);
+    }, 0);
   }
 
   function setConnectedUi(isLiveConnection) {
@@ -1707,7 +2073,7 @@
       setConnectionStatus('You are connected with ' + opponentId + '. Have a lovely game!', 'success');
       addChatMessage('Remote Chess', 'You are connected. Good luck, and have fun!', 'system');
     } else {
-      setConnectionStatus('Your saved game was restored locally. Reconnecting…', 'ready');
+      setConnectionStatus('Your match is in this tab’s memory. Reconnecting…', 'ready');
     }
     SoundFX.renderToggle();
     if (!board) {
@@ -1835,7 +2201,39 @@
     clearNativeFallbackWaitTimer();
     connection = null;
     connectionRole = null;
+    gameSyncReady = false;
+    stopMoveRetryLoop();
+    stopResumeRetryLoop();
+    stopHandshakeRetry();
+    resetE2EETransport(false);
+    pendingChallenge = null;
+    incomingChallenge = null;
+    if (el.incomingChallengePrompt) el.incomingChallengePrompt.hidden = true;
+    updatePreGameControls();
     el.connectButton.disabled = false;
+
+    const hasMatchToPreserve = !!(gameId && (gameStarted || gameOver));
+    if (!hasMatchToPreserve) {
+      matchPassphraseInMemory = '';
+      if (el.matchPassphrase) el.matchPassphrase.value = '';
+      setE2eeBanner('idle', 'Passphrase required to connect.');
+      opponentId = '';
+      showConnectView();
+    } else {
+      setE2eeBanner('idle', 'Connection failed. Reconnect to resume securely.');
+      if (gameStarted && !gameOver) {
+        showGameView();
+        el.toConnectID.value = opponentId;
+        scheduleAutomaticResume(5000);
+      } else {
+        showGameView();
+        el.toConnectID.value = completedOpponentId || opponentId;
+        el.reconnectNowButton.hidden = false;
+        el.reconnectNowButton.disabled = false;
+        el.reconnectNowButton.textContent = 'Reconnect now';
+      }
+    }
+
     setConnectionStatus(
       'The automatic WebRTC fallback could not open a route. This network may require a relay route that it permits.',
       'error'
@@ -1846,6 +2244,7 @@
 
   function launchNativeFallback() {
     if (!nativeFallbackPending) return;
+    if (isRoomResetting || e2eeSecurityError || getActiveMatchPassphrase().length < 12) return;
     if (nativeSignalDisabled) {
       failNativeFallbackWait(nativeFallbackPending.targetId);
       return;
@@ -1895,8 +2294,8 @@
   }
 
   function startNativeFallbackFromConnection(conn, reason) {
-    if (!conn || connection !== conn || conn.open || conn.isNativeFallback ||
-        nativeFallbackAttempted) return false;
+    if (isRoomResetting || e2eeSecurityError || !conn || connection !== conn ||
+        conn.open || conn.isNativeFallback || nativeFallbackAttempted) return false;
 
     const targetId = conn.peer || opponentId;
     const appRole = connectionRole || 'outgoing';
@@ -1932,6 +2331,7 @@
     let localDescriptionSent = false;
     let dataChannel = null;
     let closed = false;
+    let closeEventEmitted = false;
 
     const pc = new RTCPeerConnection(getIceConfiguration().config);
     const nativeConn = {
@@ -1966,6 +2366,10 @@
         nativeConnections.delete(connectionId);
         try { if (dataChannel) dataChannel.close(); } catch (error) {}
         try { pc.close(); } catch (error) {}
+        if (!closeEventEmitted) {
+          closeEventEmitted = true;
+          nativeConn.emit('close');
+        }
       },
       createOffer: async function () {
         nativeConn._createDataChannel();
@@ -2064,9 +2468,16 @@
         nativeConn.emit('error', error);
       };
       dataChannel.onclose = function () {
-        if (closed) return;
+        // A local close() sets closed before the browser dispatches onclose.
+        // Both local and remote closes must still drive the common cleanup path.
+        closed = true;
         nativeConn.open = false;
-        nativeConn.emit('close');
+        nativeConnections.delete(connectionId);
+        try { pc.close(); } catch (error) {}
+        if (!closeEventEmitted) {
+          closeEventEmitted = true;
+          nativeConn.emit('close');
+        }
       };
     }
 
@@ -2106,6 +2517,7 @@
         (connection || (gameId && gameStarted && !gameOver))) return;
 
     if (message.type === 'OFFER') {
+      if (isRoomResetting || getActiveMatchPassphrase().length < 12) return;
       if (!payload.sdp || typeof payload.sdp.sdp !== 'string') return;
       if (connection && connection.open) return;
       if (connection && !connection.isNativeFallback) {
@@ -2121,6 +2533,11 @@
       const nativeConn = createNativeRtcConnection(remoteId, payload.connectionId);
       nativeConnections.set(payload.connectionId, nativeConn);
       attachConnection(nativeConn, appRole);
+      if (e2eeSecurityError || connection !== nativeConn) {
+        nativeConnections.delete(payload.connectionId);
+        try { nativeConn.close(); } catch (error) {}
+        return;
+      }
       nativeConn.acceptOffer(payload.sdp).catch(function (error) {
         console.error('Native WebRTC answer failed:', error);
         if (connection === nativeConn) {
@@ -2159,10 +2576,24 @@
         return value.toString(16).padStart(2, '0');
       }).join('');
     }
-    // PeerJS 1.5.5's published socket build reports protocol version 1.5.4.
-    // PeerServer currently ignores this query value, but match the client wire format.
-    const url = 'wss://0.peerjs.com:443/peerjs?key=peerjs&id=' +
-      encodeURIComponent(nativePeerId(playerId)) + '&token=' +
+    // Native WebRTC signaling follows the same configurable PeerServer host,
+    // port, path, and key as PeerJS DataConnections.
+    const customServer = window.REMOTE_CHESS_CONFIG && window.REMOTE_CHESS_CONFIG.peerServer;
+    let signalingBase = 'wss://0.peerjs.com:443/peerjs';
+    let signalingKey = 'peerjs';
+    if (customServer) {
+      try {
+        const options = getPeerServerOptions();
+        signalingBase = 'wss://' + options.host + ':' + options.port + options.path;
+        signalingKey = options.key;
+      } catch (error) {
+        console.error('Invalid custom PeerServer configuration:', error);
+        setConnectionStatus(error.message, 'error');
+        return;
+      }
+    }
+    const url = signalingBase + '?key=' + encodeURIComponent(signalingKey) +
+      '&id=' + encodeURIComponent(nativePeerId(playerId)) + '&token=' +
       encodeURIComponent(nativeSignalToken) + '&version=1.5.4';
 
     try { nativeSignalSocket = new WebSocket(url); } catch (error) {
@@ -2240,6 +2671,10 @@
     connection = null;
     connectionRole = null;
     gameSyncReady = false;
+    stopMoveRetryLoop();
+    stopResumeRetryLoop();
+    stopHandshakeRetry();
+    resetE2EETransport(false);
     pendingChallenge = null;
     incomingChallenge = null;
     updatePreGameControls();
@@ -2248,21 +2683,62 @@
     try { conn.close(); } catch (error) {
       console.warn('Could not close the failed connection cleanly:', error);
     }
+
+    const hasMatchToPreserve = !!(gameId && (gameStarted || gameOver));
+    if (!hasMatchToPreserve) {
+      matchPassphraseInMemory = '';
+      if (el.matchPassphrase) el.matchPassphrase.value = '';
+      setE2eeBanner('idle', 'Passphrase required to connect.');
+      opponentId = '';
+      showConnectView();
+    } else {
+      setE2eeBanner('idle', 'Connection failed. Reconnect to resume securely.');
+      if (gameStarted && !gameOver) {
+        persistGameSession();
+        showGameView();
+        el.toConnectID.value = opponentId;
+        scheduleAutomaticResume(5000);
+      } else {
+        showGameView();
+        el.toConnectID.value = completedOpponentId || opponentId;
+        el.reconnectNowButton.hidden = false;
+        el.reconnectNowButton.disabled = false;
+        el.reconnectNowButton.textContent = 'Reconnect now';
+      }
+    }
+
     setConnectionStatus(message, 'error');
     showToast('Connection failed. You can try again.', 'error');
-    if (gameId && gameStarted && !gameOver) {
-      persistGameSession();
-      showGameView();
-      el.toConnectID.value = opponentId;
-      scheduleAutomaticResume(5000);
-    } else {
-      showConnectView();
-      if (gameOver) opponentId = '';
-    }
     updateControlAvailability();
   }
 
   function attachConnection(conn, role) {
+    const liveMatchInMemory = !!(gameId && gameStarted && !gameOver);
+    const preservingCompletedMatch = !!(gameOver && gameId &&
+      completedOpponentId && conn.peer === completedOpponentId);
+    const expectedOpponentId = opponentId;
+    if (gameOver && gameId && completedOpponentId && conn.peer !== completedOpponentId) {
+      if (role === 'outgoing') el.connectButton.disabled = false;
+      try { conn.close(); } catch (error) {}
+      setConnectionStatus('Only your previous opponent can reconnect to this completed match.', 'error');
+      return;
+    }
+    if (liveMatchInMemory && conn.peer !== expectedOpponentId) {
+      if (role === 'outgoing') el.connectButton.disabled = false;
+      try { conn.close(); } catch (error) {}
+      setConnectionStatus('Reconnect using the original opponent code to resume this match.', 'error');
+      return;
+    }
+    if (role === 'incoming' && !liveMatchInMemory) {
+      clearConnectionAttemptTimer();
+      pendingChallenge = null;
+      incomingChallenge = null;
+    }
+    if (gameId && gameStarted && !gameOver) {
+      gameSyncReady = false;
+      stopResumeRetryLoop();
+      stopMoveRetryLoop();
+    }
     if (connection && connection !== conn && connection.open) {
       if (gameId && opponentId === conn.peer) {
         const staleConnection = connection;
@@ -2278,9 +2754,9 @@
     clearConnectionAttemptTimer();
     connection = conn;
     connectionRole = role;
-    opponentId = conn.peer || '';
-    attachPeerConnectionDiagnostics(conn);
-    setConnectionStatus('Testing local-network and internet routes to ' + opponentId + '…');
+    opponentId = (liveMatchInMemory || preservingCompletedMatch) ?
+      (preservingCompletedMatch ? completedOpponentId : expectedOpponentId) : (conn.peer || '');
+    setConnectionStatus('Connecting…');
 
     let didOpen = false;
     let transportRecoveryTimer = null;
@@ -2307,14 +2783,14 @@
           return ['disconnected', 'failed', 'closed'].includes(value);
         });
         if (!stillBroken) return;
-        setConnectionStatus('The connection was interrupted. Saving your game and reconnecting…', 'error');
+        setConnectionStatus('Connection interrupted. Reconnecting…', 'error');
         try { conn.close(); } catch (error) {
           console.warn('Could not close an interrupted connection:', error);
         }
       }, delay);
     }
     connectionAttemptTimer = window.setTimeout(function () {
-      if (connection !== conn || conn.open) return;
+      if (connection !== conn || conn.open || e2eeSecurityError) return;
       if (!conn.isNativeFallback) {
         startNativeFallbackFromConnection(conn, 'PeerJS route timed out');
       } else {
@@ -2330,7 +2806,7 @@
       console.info('Remote Chess ICE state:', state);
       if (state === 'checking') {
         setConnectionStatus('Finding a network route to your friend…');
-      } else if (state === 'failed') {
+      } else if (state === 'failed' && !e2eeSecurityError) {
         if (!conn.isNativeFallback) {
           startNativeFallbackFromConnection(conn, 'PeerJS ICE state failed');
         } else {
@@ -2364,6 +2840,7 @@
       if (connection !== conn) return;
       didOpen = true;
       automaticReconnectAttempts = 0;
+      sendE2EEHello(conn, e2eeGeneration);
       el.abandonSavedGameButton.hidden = true;
       el.reconnectNowButton.hidden = true;
       clearConnectionAttemptTimer();
@@ -2371,41 +2848,22 @@
       nativeFallbackPending = null;
       if (gameOver && gameId && completedGameId === gameId &&
           completedOpponentId && completedOpponentId === opponentId && gameResult) {
-        setConnectedUi(true);
         showGameView();
-        el.rematchButton.disabled = false;
-        el.rematchStatus.textContent = '';
-        setConnectionStatus('Your previous game has already ended. Sharing the final result…', 'ready');
-        sendPacket({
-          type: 'resume-rejected',
-          gameId: gameId,
-          reason: 'game-ended',
-          winner: gameResult.winner,
-          resultType: gameResult.resultType || 'external',
-          message: gameResult.message,
-          fen: game.fen(),
-          history: game.history(),
-          currentPly: currentPly,
-          timeControl: { minutes: selectedTimeControl.minutes, increment: selectedTimeControl.increment },
-          clockState: GameClock.snapshot()
-        });
+        el.rematchButton.disabled = true;
+        el.rematchStatus.textContent = 'Confirm the safety code before reconnecting.';
+        setConnectionStatus('Verify the safety code to reconnect securely.', 'ready');
         updateControlAvailability();
         return;
       }
 
       const hasLiveInMemoryMatch = !!(gameId && gameStarted && !gameOver && opponentId === conn.peer);
-      if (hasLiveInMemoryMatch || (gameId && savedGameSession && savedGameSession.opponentId === opponentId)) {
+      if (hasLiveInMemoryMatch) {
         gameSyncReady = false;
-        setConnectedUi(true);
+        stopResumeRetryLoop();
+        stopMoveRetryLoop();
         showGameView();
-        setConnectionStatus('Reconnected. Synchronising the saved board and clocks…', 'ready');
-        startResumeRetryLoop();
-        if (!gameStarted && !gameOver && lastRematchId) {
-          sendHandshakeWithRetry({ type: 'rematch-ready', protocol: 4, gameId: gameId, requestId: lastRematchId });
-        }
-        flushPendingMovePackets();
-        startMoveRetryLoop();
-        if (gameStarted && !gameOver) startSessionPersistence();
+        setConnectionStatus('Reconnected — verify the safety code to resume.', 'ready');
+        el.boardHint.textContent = 'Confirm the safety code to unlock the board.';
         updateControlAvailability();
         return;
       }
@@ -2426,7 +2884,10 @@
       cancelActiveBoardInteractions();
       lastMove = null;
       drawOfferSent = false;
+      drawOfferSentPly = null;
       incomingDrawOffer = false;
+      incomingDrawOfferPly = null;
+      resumeRejectedSyncCount = 0;
       pendingRematchId = null;
       incomingRematchId = null;
       pendingRematchConfig = null;
@@ -2460,6 +2921,12 @@
       addChatMessage('Remote Chess', '──────── New game ────────', 'system');
       window.setTimeout(function () { reportSelectedIceRoute(conn); }, 700);
 
+      if (connectionRole === 'incoming') {
+        clearConnectionAttemptTimer();
+        pendingChallenge = null;
+        updatePreGameControls();
+      }
+
       if (connectionRole === 'outgoing') {
         const offer = {
           id: makeRequestId('challenge'),
@@ -2480,18 +2947,21 @@
           failPendingConnection(conn, 'The challenge could not be sent. Please try again.');
           return;
         }
-        connectionAttemptTimer = window.setTimeout(function () {
-          if (connection === conn && pendingChallenge) {
-            failPendingConnection(conn, 'Your friend did not respond to the challenge. You can send another one.');
-          }
-        }, 60000);
       } else {
         setConnectionStatus('Connected to ' + opponentId + '. Waiting for the challenge details…', 'ready');
       }
     });
 
-    conn.on('data', function (packet) {
-      if (connection === conn) handlePacket(packet);
+    conn.on('data', function (rawPacket) {
+      if (connection !== conn) return;
+      const generation = e2eeGeneration;
+      e2eeReceiveChain = e2eeReceiveChain.then(function () {
+        if (connection !== conn || generation !== e2eeGeneration) return;
+        return handleEncryptedTransport(conn, rawPacket, generation);
+      }).catch(function (error) {
+        if (connection !== conn || generation !== e2eeGeneration) return;
+        abortSecurityViolation(error && error.message ? error.message : 'Encrypted packet validation failed');
+      });
     });
 
     conn.on('close', function () {
@@ -2501,8 +2971,22 @@
         transportRecoveryTimer = null;
       }
       if (connection !== conn) return;
+      const securityFailure = e2eeSecurityError;
+      const hasMatchToPreserve = !!(gameId && (gameStarted || gameOver));
+      if (securityFailure || !hasMatchToPreserve) {
+        matchPassphraseInMemory = '';
+        if (el.matchPassphrase) el.matchPassphrase.value = '';
+      }
+      resetE2EETransport(!!securityFailure);
+      if (securityFailure) {
+        setE2eeBanner('error', 'Connection terminated: ' + securityFailure);
+      } else if (hasMatchToPreserve) {
+        setE2eeBanner('idle', 'Connection lost. Reconnecting…');
+      } else {
+        setE2eeBanner('idle', 'Passphrase required to connect.');
+      }
       cancelActiveBoardInteractions();
-      if (!didOpen && !conn.isNativeFallback) {
+      if (!didOpen && !conn.isNativeFallback && !securityFailure) {
         startNativeFallbackFromConnection(conn, 'PeerJS data connection closed before opening');
         return;
       }
@@ -2511,6 +2995,7 @@
       connectionRole = null;
       gameSyncReady = false;
       stopResumeRetryLoop();
+      stopMoveRetryLoop();
       stopHandshakeRetry();
       if (el.reconnectNowButton) {
         el.reconnectNowButton.disabled = false;
@@ -2535,15 +3020,54 @@
       }
 
       if (gameId && gameStarted && !gameOver) {
-        persistGameSession();
-        showGameView();
-        el.toConnectID.value = opponentId;
-        if (playerId > opponentId) {
-          el.reconnectNowButton.hidden = false;
-          el.reconnectNowButton.disabled = false;
+        if (securityFailure) {
+          // Keep the in-memory board intact, but return to the passphrase form.
+          // The failed secret was cleared by abortSecurityViolation(); the player
+          // must enter it again before starting a fresh authenticated handshake.
+          showConnectView();
+          el.toConnectID.value = opponentId;
+          el.toConnectID.disabled = false;
+          el.connectButton.disabled = false;
+          if (el.matchPassphrase) {
+            el.matchPassphrase.value = '';
+            el.matchPassphrase.focus();
+          }
+          setE2eeBanner(
+            'error',
+            'Security check failed. Re-enter the shared passphrase, then reconnect to resume this game.'
+          );
+          if (el.boardHint) el.boardHint.textContent = 'Your game is still in this tab’s memory. Re-enter the passphrase and reconnect.';
+        } else {
+          persistGameSession();
+          showGameView();
+          el.toConnectID.value = opponentId;
+          if (playerId > opponentId) {
+            el.reconnectNowButton.hidden = false;
+            el.reconnectNowButton.disabled = false;
+          }
         }
       } else if (gameOver && gameId) {
-        showGameView();
+        if (securityFailure) {
+          showConnectView();
+          el.toConnectID.value = opponentId;
+          el.toConnectID.disabled = false;
+          el.connectButton.disabled = false;
+          if (el.matchPassphrase) {
+            el.matchPassphrase.value = '';
+            el.matchPassphrase.focus();
+          }
+          setE2eeBanner(
+            'error',
+            'Security check failed. Re-enter the shared passphrase, then reconnect.'
+          );
+        } else {
+          showGameView();
+          if (opponentId) {
+            el.toConnectID.value = opponentId;
+            el.reconnectNowButton.hidden = false;
+            el.reconnectNowButton.disabled = false;
+          }
+        }
       } else {
         showConnectView();
         opponentId = '';
@@ -2551,15 +3075,19 @@
 
       if (!didOpen) {
         setConnectionStatus('The connection closed before the game could start. Check the player code and network, then try again.', 'error');
+      } else if (securityFailure) {
+        setConnectionStatus('Security check failed. Re-enter the shared passphrase and verify the safety code.', 'error');
+      } else if (playerId < opponentId) {
+        setConnectionStatus('Connection lost. Reconnecting…', 'ready');
       } else {
-        setConnectionStatus('Your friend disconnected. Return to the room and reconnect to play again.', 'error');
+        setConnectionStatus('Waiting for your friend to reconnect…', 'ready');
       }
       if (board && !gameOver) {
         el.boardHint.textContent = gameId ?
-          'Connection lost — your position is saved. Reconnecting…' :
+          'Connection lost — your game remains in this tab’s memory. Reconnecting…' :
           'Connection lost — the board is paused.';
       }
-      if (gameId && gameStarted && !gameOver) scheduleAutomaticResume();
+      if (gameId && gameStarted && !gameOver && !securityFailure) scheduleAutomaticResume();
       else {
         stopResumeRetryLoop();
         if (gameOver) {
@@ -2576,6 +3104,7 @@
       if (connection !== conn) return;
       if (didOpen) monitorTransportState('failed');
       if (!didOpen) {
+        if (e2eeSecurityError) return;
         if (!conn.isNativeFallback) {
           startNativeFallbackFromConnection(conn, 'PeerJS connection error before opening');
         } else {
@@ -2588,15 +3117,38 @@
         setConnectionStatus('The connection encountered a network error. Try reconnecting.', 'error');
       }
     });
+
+    // Listeners are installed before E2EE setup can fail and close the
+    // transport synchronously (for example, when Web Crypto is unavailable).
+    if (connection !== conn) return;
+    attachPeerConnectionDiagnostics(conn);
+    beginE2EEHandshake(conn);
+    if (e2eeSecurityError || connection !== conn) return;
   }
 
   function connectToOpponent(rawId) {
     if (connection || incomingChallenge || pendingChallenge) return;
+    const passphrase = getActiveMatchPassphrase();
+    if (passphrase.length < 12) {
+      setE2eeBanner('error', 'Enter a shared passphrase of at least 12 characters before connecting.');
+      if (el.matchPassphrase) el.matchPassphrase.focus();
+      return;
+    }
     const targetId = safeText((rawId || '').trim(), 64);
     if (!/^[A-Za-z0-9]{1,64}$/.test(targetId)) {
       el.connectError.classList.add('visible');
       el.toConnectID.setAttribute('aria-invalid', 'true');
       el.toConnectID.focus();
+      return;
+    }
+    if (gameId && gameStarted && !gameOver && targetId !== opponentId) {
+      el.toConnectID.value = opponentId;
+      setConnectionStatus('This unfinished match can only reconnect to its original opponent.', 'error');
+      return;
+    }
+    if (gameOver && gameId && completedOpponentId && targetId !== completedOpponentId) {
+      el.toConnectID.value = completedOpponentId;
+      setConnectionStatus('Only your previous opponent can reconnect to this completed match.', 'error');
       return;
     }
     if (targetId === playerId) {
@@ -2616,7 +3168,7 @@
     el.connectButton.disabled = true;
     setConnectionStatus('Sending your invite to ' + targetId + '…');
     try {
-      const conn = peer.connect(targetId, { reliable: true });
+      const conn = peer.connect(targetId, { reliable: true, serialization: 'json' });
       if (!conn) throw new Error('PeerJS did not create a data connection.');
       attachConnection(conn, 'outgoing');
     } catch (error) {
@@ -2636,16 +3188,9 @@
     switch (packet.type) {
       case 'room-reset': {
         if (packet.gameId && packet.gameId === gameId) {
-          const resetConnection = connection;
-          connection = null;
-          connectionRole = null;
+          closeActiveConnection(null);
           resetMatchForRoom();
-          setConnectionStatus('Your friend reset their room. Your saved game has been cleared.', 'error');
-          if (resetConnection) {
-            window.setTimeout(function () {
-              try { resetConnection.close(); } catch (error) {}
-            }, 0);
-          }
+          setConnectionStatus('Your friend reset their room. The match has ended.', 'error');
         }
         break;
       }
@@ -2662,6 +3207,8 @@
         break;
 
       case 'challenge': {
+        clearConnectionAttemptTimer();
+        pendingChallenge = null;
         if (connectionRole !== 'incoming' || packet.protocol !== 4 ||
             typeof packet.challengeId !== 'string' ||
             !/^[A-Za-z0-9_-]{8,100}$/.test(packet.challengeId)) {
@@ -2681,7 +3228,7 @@
           // The friend started afresh (for example after a reload), so leave
           // the finished match before showing the new challenge.
           const challengerId = opponentId;
-          resetMatchForRoom();
+          resetMatchForRoom({ preserveVerifiedConnection: true });
           opponentId = challengerId;
         }
         showConnectView();
@@ -2730,15 +3277,12 @@
           clearConnectionAttemptTimer();
           pendingChallenge = null;
           updatePreGameControls();
-          const rejectedConnection = connection;
-          connection = null;
-          connectionRole = null;
           el.connectButton.disabled = false;
           setConnectionStatus('Your friend declined the challenge.', 'error');
           showConnectView();
           opponentId = '';
           pingAndBounce(el.connectButton);
-          if (rejectedConnection) rejectedConnection.close();
+          closeActiveConnection(null);
         }
         break;
 
@@ -2807,8 +3351,15 @@
       case 'timeout':
         if (gameStarted && !gameOver && packet.gameId === gameId &&
             GameClock.isEnabled() &&
-            (packet.losingColor === 'w' || packet.losingColor === 'b') &&
-            game.turn() === packet.losingColor) {
+            packet.losingColor === sideCode(otherColour(myColour))) {
+          if (game.turn() !== packet.losingColor) {
+            // A newer move may already have arrived. Do not apply a stale
+            // timeout to a position where the opponent is no longer to move.
+            gameSyncReady = false;
+            clockAwaitingReconciliation = true;
+            sendPacket({ type: 'sync-request', gameId: gameId });
+            break;
+          }
           GameClock.setExpired(packet.losingColor);
           finishOnTimeout(packet.losingColor, false);
         }
@@ -2822,17 +3373,21 @@
         if (gameOver) {
           GameClock.stop();
           GameClock.render();
-          if (gameResult) finishGame(gameResult.winner, gameResult.message, false, true, gameResult.resultType);
-          else presentGameOverCard();
+          const localHistory = game.history();
+          const exactHistoryMatch = Array.isArray(packet.history) &&
+            packet.history.length === localHistory.length &&
+            packet.history.every(function (san, index) { return san === localHistory[index]; });
           if (gameResult && gameResult.winner === packet.winner &&
               packet.currentPly === currentPly && packet.fen === game.fen() &&
-              Array.isArray(packet.history) && packet.history.length === currentPly) {
+              packet.currentPly === localHistory.length && exactHistoryMatch) {
             sendPacket({
               type: 'game-end-ack',
               gameId: gameId,
               currentPly: currentPly,
               winner: gameResult.winner
             });
+          } else {
+            sendPacket({ type: 'sync-request', gameId: gameId });
           }
           break;
         }
@@ -2906,15 +3461,23 @@
         break;
 
       case 'resume-rejected': {
-        // A browser with no saved game has nothing to reconcile.
         if (!gameId) break;
         if (packet.gameId === gameId && packet.reason === 'game-ended' &&
             ['white', 'black', 'draw'].includes(packet.winner)) {
+          const localHistory = game.history();
+          const nonPositionalEnd = ['draw-agreement', 'resignation', 'timeout', 'external']
+            .includes(packet.resultType);
+          const remoteExtendsLocal = Array.isArray(packet.history) &&
+            isHistoryPrefix(localHistory, packet.history);
+          const localHasOneRacedMove = nonPositionalEnd && Array.isArray(packet.history) &&
+            isHistoryPrefix(packet.history, localHistory) &&
+            localHistory.length - packet.history.length === 1;
+
           let candidate = null;
           let valid = Array.isArray(packet.history) && typeof packet.fen === 'string' &&
             packet.fen.length <= 120 && packet.history.length <= 600 &&
             packet.currentPly === packet.history.length &&
-            isHistoryPrefix(game.history(), packet.history);
+            (remoteExtendsLocal || localHasOneRacedMove);
           if (valid) {
             candidate = new Chess();
             for (const san of packet.history) {
@@ -2927,6 +3490,7 @@
           }
           const terminal = valid ? getTerminalResult(candidate) : null;
           if (valid && (!terminal || terminal.winner === packet.winner)) {
+            resumeRejectedSyncCount = 0;
             cancelActiveBoardInteractions();
             game = candidate;
             currentPly = packet.history.length;
@@ -2936,20 +3500,28 @@
             selectedSquare = null;
             pendingPremove = null;
             applyFinalClockPacket(packet);
-            finishGame(packet.winner, getLocalResultMessage(packet.winner, terminal, packet.resultType), false, true,
-              terminal ? 'position-terminal' : 'external');
+            finishGame(
+              packet.winner,
+              getLocalResultMessage(packet.winner, terminal, packet.resultType),
+              false,
+              !localHasOneRacedMove,
+              terminal ? 'position-terminal' : (packet.resultType || 'external')
+            );
             try {
               if (board) setBoardPosition(game.fen(), false);
               updateHighlights();
             } catch (error) {
               console.error('Could not render the recovered terminal position:', error);
             }
-          } else {
+          } else if (resumeRejectedSyncCount < 2) {
+            resumeRejectedSyncCount += 1;
             sendPacket({ type: 'sync-request', gameId: gameId });
+          } else {
+            setConnectionStatus('Could not reconcile the final game state automatically.', 'error');
           }
         } else {
           setConnectionStatus(
-            'The other browser has a different saved game. Reconnect using the same match on both devices.',
+            'The other browser has a different match. Reconnect using the same match on both devices.',
             'error'
           );
         }
@@ -2968,14 +3540,25 @@
 
       case 'draw-offer':
         if (gameStarted && !gameOver && packet.gameId === gameId && !incomingDrawOffer) {
-          if (drawOfferSent) {
-            // Simultaneous offers are mutual agreement; both sides will accept.
-            if (sendPacket({ type: 'draw-accept', gameId: gameId })) {
+          const offerPly = Number.isInteger(packet.offerPly) ? packet.offerPly : currentPly;
+          // Offers only apply to the exact position in which they were created.
+          if (offerPly !== currentPly) {
+            if (offerPly < currentPly) {
+              sendPacket({ type: 'draw-decline', gameId: gameId, offerPly: offerPly });
+            } else {
+              sendPacket({ type: 'sync-request', gameId: gameId });
+            }
+            break;
+          }
+          if (drawOfferSent && drawOfferSentPly === offerPly) {
+            // Simultaneous offers for the same position are mutual agreement.
+            if (sendPacket({ type: 'draw-accept', gameId: gameId, offerPly: offerPly })) {
               finishGame('draw', 'You both offered a draw. Good game!', false, false, 'draw-agreement');
               break;
             }
           }
           incomingDrawOffer = true;
+          incomingDrawOfferPly = offerPly;
           el.drawPrompt.hidden = false;
           pingAndBounce(el.drawPrompt);
           showToast('Your friend offered a draw.');
@@ -2985,13 +3568,19 @@
 
       case 'draw-accept':
         if (gameStarted && !gameOver && packet.gameId === gameId && drawOfferSent) {
-          finishGame('draw', 'Draw agreed. Good game!', false, false, 'draw-agreement');
+          const acceptedPly = Number.isInteger(packet.offerPly) ?
+            packet.offerPly : drawOfferSentPly;
+          if (acceptedPly === drawOfferSentPly && currentPly === drawOfferSentPly) {
+            finishGame('draw', 'Draw agreed. Good game!', false, false, 'draw-agreement');
+          }
         }
         break;
 
       case 'draw-decline':
         if (!gameStarted || gameOver || packet.gameId !== gameId || !drawOfferSent) break;
+        if (Number.isInteger(packet.offerPly) && packet.offerPly !== drawOfferSentPly) break;
         drawOfferSent = false;
+        drawOfferSentPly = null;
         el.drawButton.disabled = gameOver;
         pingAndBounce(el.drawButton);
         addChatMessage('Remote Chess', 'Your draw offer was declined.', 'system');
@@ -3142,7 +3731,30 @@
       return;
     }
 
-    if (gameOver || !gameStarted) return;
+    if (gameOver) {
+      // A move already in flight when a terminal result was committed must not
+      // disappear silently; return the terminal snapshot so both boards agree.
+      if (gameResult && connection && connection.open) {
+        sendPacket({
+          type: 'resume-rejected',
+          gameId: gameId,
+          reason: 'game-ended',
+          winner: gameResult.winner,
+          resultType: gameResult.resultType || 'external',
+          message: gameResult.message,
+          fen: game.fen(),
+          history: game.history(),
+          currentPly: currentPly,
+          timeControl: { minutes: selectedTimeControl.minutes, increment: selectedTimeControl.increment },
+          clockState: GameClock.snapshot()
+        });
+      }
+      return;
+    }
+    if (!gameStarted) {
+      sendPacket({ type: 'sync-request', gameId: gameId });
+      return;
+    }
     if (packet.ply !== currentPly + 1 ||
         game.turn() !== sideCode(otherColour(myColour))) {
       gameSyncReady = false;
@@ -3189,10 +3801,12 @@
     stopResumeRetryLoop();
     if (drawOfferSent) {
       drawOfferSent = false;
+      drawOfferSentPly = null;
       updateControlAvailability();
     }
     if (incomingDrawOffer) {
       incomingDrawOffer = false;
+      incomingDrawOfferPly = null;
       el.drawPrompt.hidden = true;
       addChatMessage('Remote Chess', 'Your friend withdrew the draw offer by playing a move.', 'system');
     }
@@ -3222,8 +3836,11 @@
       updateGameUi();
     }
 
-    if (!gameOver) {      const stored = persistGameSession();
-      if (!stored) console.warn('Move was applied but local recovery storage is unavailable.');
+    if (!gameOver) {
+      const stored = persistGameSession();
+      if (!zeroTraceModeActive && !stored) {
+        console.warn('Move was applied but local recovery storage is unavailable.');
+      }
     }
     sendPacket({ type: 'move-ack', gameId: gameId, moveId: packet.moveId, ply: packet.ply });
 
@@ -3250,10 +3867,15 @@
         });
       } else {
         gameSyncReady = true;
+        clockAwaitingReconciliation = false;
+        resumeRejectedSyncCount = 0;
         stopResumeRetryLoop();
+        setConnectionStatus('Connected securely.', 'success');
         if (status === 'remote-newer' || status === 'same') {
           addChatMessage('Remote Chess', 'The board and clocks were synchronised.', 'system');
         }
+        updateGameUi();
+        updateControlAvailability();
         tryExecutePendingPremove();
       }
       return;
@@ -3290,16 +3912,21 @@
     const latestMove = verboseHistory.length ? verboseHistory[verboseHistory.length - 1] : null;
     lastMove = latestMove ? { from: latestMove.from, to: latestMove.to } : null;
     selectedSquare = null;
+    clockAwaitingReconciliation = false;
+    resumeRejectedSyncCount = 0;
+    setConnectionStatus('Connected securely.', 'success');
     if (board) setBoardPosition(game.fen());
     updateHighlights();
     updateGameUi();
+    updateControlAvailability();
     persistGameSession();
     addChatMessage('Remote Chess', 'The board was resynchronised.', 'system');
     tryExecutePendingPremove();
   }
 
   function isBoardInteractive() {
-    return !!gameId && gameSyncReady && !!connection && connection.open && gameStarted && !gameOver;
+    return !!gameId && gameSyncReady && e2eeVerified &&
+      !!connection && connection.open && gameStarted && !gameOver;
   }
 
   function isPlayersTurn() {
@@ -3785,6 +4412,14 @@
     cleanupMousePieceDrag(gesture);
     if (distance < BOARD_DRAG_THRESHOLD) {
       processSquareTap(gesture.square);
+    } else if (isPlayersTurn()) {
+      const piece = game.get(gesture.square);
+      if (piece && piece.color === sideCode(myColour) &&
+          game.moves({ square: gesture.square }).length === 0) {
+        if (!showCheckResolutionFeedback()) {
+          showToast('That piece has no legal move in this position.');
+        }
+      }
     }
   }
 
@@ -4134,12 +4769,18 @@
     selectedSquare = null;
     clearHoverHighlights();
     if (incomingDrawOffer) {
-      sendPacket({ type: 'draw-decline', gameId: gameId });
+      sendPacket({
+        type: 'draw-decline',
+        gameId: gameId,
+        offerPly: incomingDrawOfferPly
+      });
       incomingDrawOffer = false;
+      incomingDrawOfferPly = null;
       el.drawPrompt.hidden = true;
     }
     if (drawOfferSent) {
       drawOfferSent = false;
+      drawOfferSentPly = null;
       updateControlAvailability();
     }
     enqueueReliableMove({
@@ -4387,7 +5028,7 @@
   }
 
   function updateControlAvailability() {
-    const connected = !!connection && connection.open;
+    const connected = !!connection && connection.open && e2eeVerified;
     el.promotionPanel.querySelectorAll('[data-promotion]').forEach(function (button) {
       button.disabled = !isBoardInteractive();
     });
@@ -4488,7 +5129,10 @@
       pendingMovePackets = [];
     }
     drawOfferSent = false;
+    drawOfferSentPly = null;
     incomingDrawOffer = false;
+    incomingDrawOfferPly = null;
+    resumeRejectedSyncCount = 0;
     el.drawPrompt.hidden = true;
     el.rematchPrompt.hidden = true;
     el.rematchButton.hidden = false;
@@ -4502,6 +5146,13 @@
     el.viewBoardButton.hidden = false;
     el.showResultButton.hidden = true;
     el.abandonSavedGameButton.hidden = true;
+    if ((!connection || !connection.open) && (completedOpponentId || opponentId)) {
+      el.reconnectNowButton.hidden = false;
+      el.reconnectNowButton.disabled = false;
+      el.reconnectNowButton.textContent = 'Reconnect now';
+    } else {
+      el.reconnectNowButton.hidden = true;
+    }
     bounceElement(el.gameOverCard);
     try {
       updateControlAvailability();
@@ -4550,6 +5201,24 @@
   }
 
   function onClockTimeout(losingColor) {
+    if (!gameStarted || gameOver || !gameId) return;
+
+    // Only the player whose own clock reaches zero declares a timeout.
+    // The other browser has only an estimate of that clock; pause and ask its
+    // owner for an authoritative position/clock snapshot instead.
+    if (losingColor !== sideCode(myColour)) {
+      GameClock.stop();
+      gameSyncReady = false;
+      clockAwaitingReconciliation = true;
+      setConnectionStatus('Checking the opponent’s clock with their browser…', 'ready');
+      if (el.boardHint) el.boardHint.textContent = 'The opponent’s clock appears to have expired. Waiting for their authoritative clock and position.';
+      updateControlAvailability();
+      if (connection && connection.open && e2eeVerified) {
+        sendPacket({ type: 'sync-request', gameId: gameId });
+      }
+      return;
+    }
+
     finishOnTimeout(losingColor, true);
   }
 
@@ -4593,8 +5262,10 @@
 
   function offerDraw() {
     if (!gameStarted || gameOver || drawOfferSent) return;
-    if (sendPacket({ type: 'draw-offer', gameId: gameId })) {
+    const offerPly = currentPly;
+    if (sendPacket({ type: 'draw-offer', gameId: gameId, offerPly: offerPly })) {
       drawOfferSent = true;
+      drawOfferSentPly = offerPly;
       el.drawButton.disabled = true;
       addChatMessage('Remote Chess', 'You offered a draw.', 'system');
       showToast('Draw offer sent.');
@@ -4604,16 +5275,22 @@
   function acceptDraw() {
     if (!incomingDrawOffer || !gameStarted || gameOver ||
         !connection || !connection.open) return;
-    if (!sendPacket({ type: 'draw-accept', gameId: gameId })) return;
+    const offerPly = incomingDrawOfferPly;
+    if (!Number.isInteger(offerPly) || offerPly !== currentPly ||
+        !sendPacket({ type: 'draw-accept', gameId: gameId, offerPly: offerPly })) return;
     incomingDrawOffer = false;
+    incomingDrawOfferPly = null;
+    el.drawPrompt.hidden = true;
     finishGame('draw', 'Draw agreed. Good game!', false, false, 'draw-agreement');
   }
 
   function declineDraw() {
     if (!incomingDrawOffer) return;
+    const offerPly = incomingDrawOfferPly;
     incomingDrawOffer = false;
+    incomingDrawOfferPly = null;
     el.drawPrompt.hidden = true;
-    sendPacket({ type: 'draw-decline', gameId: gameId });
+    sendPacket({ type: 'draw-decline', gameId: gameId, offerPly: offerPly });
     addChatMessage('Remote Chess', 'You declined the draw offer.', 'system');
   }
 
@@ -4634,6 +5311,8 @@
   function acceptIncomingChallenge() {
     if (!incomingChallenge || !connection || !connection.open) return;
     const challenge = incomingChallenge;
+    clearConnectionAttemptTimer();
+    pendingChallenge = null;
     // Acknowledge before mutating UI/global state so a failed send leaves the
     // invitation available for retry instead of half-accepting the challenge.
     if (!sendPacket({
@@ -4661,22 +5340,93 @@
     }
   }
 
+  function closeActiveConnection(finalPacket) {
+    const activeConn = connection;
+    const sentFinalPacket = !!(activeConn && activeConn.open && e2eeVerified && finalPacket);
+    const sendPromise = activeConn && activeConn.open && e2eeVerified ?
+      (finalPacket ? queueEncryptedApplicationPacket(finalPacket, activeConn) : e2eeSendChain) :
+      Promise.resolve();
+
+    return Promise.resolve(sendPromise).catch(function (error) {
+      console.warn('Could not finish the final encrypted packet:', error);
+    }).then(function () {
+      if (connection === activeConn) {
+        stopMoveRetryLoop();
+        stopResumeRetryLoop();
+        stopHandshakeRetry();
+        gameSyncReady = false;
+        resetE2EETransport(false);
+        connection = null;
+        connectionRole = null;
+      }
+
+      const closeNow = function () {
+        if (!activeConn) return;
+        if (activeConn.isNativeFallback) nativeConnections.delete(activeConn.nativeConnectionId);
+        try { activeConn.close(); } catch (error) {
+          console.warn('Could not close the active connection:', error);
+        }
+      };
+
+      if (!sentFinalPacket) {
+        closeNow();
+        return;
+      }
+
+      // A brief flush window gives the transport time to hand off the final
+      // encrypted envelope. It is not a delivery acknowledgement.
+      return new Promise(function (resolve) {
+        window.setTimeout(function () {
+          closeNow();
+          resolve();
+        }, 150);
+      });
+    });
+  }
+
+  function cancelE2EEVerification() {
+    // The connection close handler may no longer own this connection by the
+    // time closeActiveConnection() closes it, so release all pre-game locks here.
+    if (!(gameId && gameStarted && !gameOver)) {
+      matchPassphraseInMemory = '';
+      if (el.matchPassphrase) el.matchPassphrase.value = '';
+    }
+    clearConnectionAttemptTimer();
+    pendingChallenge = null;
+    incomingChallenge = null;
+    if (el.incomingChallengePrompt) el.incomingChallengePrompt.hidden = true;
+    if (el.connectButton) el.connectButton.disabled = false;
+    updatePreGameControls();
+
+    closeActiveConnection(null).then(function () {
+      setE2eeBanner('idle', 'Passphrase required to connect.');
+      setConnectionStatus('Disconnected.', 'ready');
+      if (gameId && gameStarted && !gameOver) {
+        showGameView();
+        el.reconnectNowButton.hidden = false;
+        el.reconnectNowButton.disabled = false;
+        el.boardHint.textContent = 'Disconnected. Reconnect to resume.';
+      } else {
+        showConnectView();
+      }
+      if (el.connectButton) el.connectButton.disabled = false;
+      updatePreGameControls();
+      updateControlAvailability();
+    });
+  }
+
   function declineIncomingChallenge() {
     if (!incomingChallenge || !connection) return;
     const challenge = incomingChallenge;
-    const declinedConnection = connection;
-    sendPacket({ type: 'challenge-rejected', challengeId: challenge.id });
     incomingChallenge = null;
     updatePreGameControls();
-    connection = null;
-    connectionRole = null;
     opponentId = '';
     el.incomingChallengePrompt.hidden = true;
     el.connectButton.disabled = false;
     showConnectView();
     setConnectionStatus('You declined the challenge.', 'error');
     bounceElement(el.connectButton);
-    declinedConnection.close();
+    closeActiveConnection({ type: 'challenge-rejected', challengeId: challenge.id });
   }
 
   function requestRematch() {
@@ -4801,7 +5551,10 @@
     lastMove = null;
     selectedSquare = null;
     drawOfferSent = false;
+    drawOfferSentPly = null;
     incomingDrawOffer = false;
+    incomingDrawOfferPly = null;
+    resumeRejectedSyncCount = 0;
     promotionChoice = 'q';
     el.gameLayout.classList.remove('game-over');
     el.gameOverCard.hidden = true;
@@ -5027,6 +5780,13 @@
   updatePreGameControls();
   updateControlAvailability();
 
+  if (el.e2eeConfirmButton) {
+    el.e2eeConfirmButton.addEventListener('click', confirmE2EESafetyCode);
+  }
+  if (el.e2eeCancelButton) {
+    el.e2eeCancelButton.addEventListener('click', cancelE2EEVerification);
+  }
+
   // ICE automatically checks local host candidates and server-reflexive
   // candidates. Multiple STUN endpoints improve route discovery when one
   // provider is unreachable; a small candidate pool pre-gathers candidates
@@ -5051,16 +5811,34 @@
   ];
 
   function getIceConfiguration() {
-    console.info('Remote Chess network mode: automatic LAN + multi-STUN + TURN route discovery.');
+    const runtimeConfig = window.REMOTE_CHESS_CONFIG || {};
+    const configuredIceServers = Array.isArray(runtimeConfig.iceServers) &&
+      runtimeConfig.iceServers.length ? runtimeConfig.iceServers : automaticIceServers.slice();
+    const policy = runtimeConfig.iceTransportPolicy === 'relay' ? 'relay' : 'all';
+    console.info('Remote Chess network mode:', runtimeConfig.iceServers ? 'configured ICE servers' : 'public STUN/TURN fallback');
     return {
-      mode: 'automatic-direct',
+      mode: runtimeConfig.iceServers ? 'configured' : 'automatic-direct',
       config: {
-        iceServers: automaticIceServers.slice(),
-        iceTransportPolicy: 'all',
+        iceServers: configuredIceServers,
+        iceTransportPolicy: policy,
         iceCandidatePoolSize: 4,
         sdpSemantics: 'unified-plan'
       }
     };
+  }
+
+  function getPeerServerOptions() {
+    const server = window.REMOTE_CHESS_CONFIG && window.REMOTE_CHESS_CONFIG.peerServer;
+    if (!server) return {};
+    const host = typeof server.host === 'string' ? server.host.trim() : '';
+    const path = typeof server.path === 'string' ? server.path.trim() : '/peerjs';
+    const port = Number(server.port);
+    const key = typeof server.key === 'string' && server.key.trim() ? server.key.trim() : 'peerjs';
+    if (!/^[A-Za-z0-9.-]{1,253}$/.test(host) || !Number.isInteger(port) ||
+        port < 1 || port > 65535 || !/^\/[A-Za-z0-9/_-]*$/.test(path)) {
+      throw new Error('Invalid custom PeerServer settings in remote-chess-config.js');
+    }
+    return { host: host, port: port, path: path, secure: true, key: key };
   }
 
   async function reportSelectedIceRoute(conn, attempt) {
@@ -5102,7 +5880,7 @@
         (route.localCandidate === 'host' && route.remoteCandidate === 'host' ?
           'Connected directly over your local network.' :
           'Connected directly peer-to-peer.');
-      setConnectionStatus(routeMessage, 'success');
+      console.info('Remote Chess route selected:', routeMessage);
     } catch (error) {
       console.debug('Could not inspect the selected ICE route:', error.message);
     }
@@ -5161,6 +5939,35 @@
     }).join('');
   }
 
+  function schedulePeerSignalingReconnect() {
+    if (isRoomResetting || !peer || peer.destroyed || peer.open || peerReconnectTimer !== null) return;
+
+    const reconnectPeer = peer;
+    const delay = Math.min(1000 * Math.pow(2, Math.min(peerReconnectAttempts, 4)), 15000);
+    peerReconnectAttempts += 1;
+    setConnectionStatus('Connection service interrupted. Retrying room registration…', 'ready');
+
+    peerReconnectTimer = window.setTimeout(function () {
+      peerReconnectTimer = null;
+      if (isRoomResetting || peer !== reconnectPeer || !peer || peer.destroyed || peer.open) return;
+
+      try {
+        reconnectPeer.reconnect();
+      } catch (error) {
+        console.warn('Peer reconnect attempt failed:', error);
+      }
+
+      // PeerJS can report a failed reconnect through an error event rather than
+      // emitting another disconnected event. Watch for a missing open event
+      // and schedule another bounded-backoff attempt.
+      peerReconnectTimer = window.setTimeout(function () {
+        peerReconnectTimer = null;
+        if (isRoomResetting || peer !== reconnectPeer || !peer || peer.destroyed || peer.open) return;
+        schedulePeerSignalingReconnect();
+      }, 8000);
+    }, delay);
+  }
+
   async function initializePeer() {
     if (typeof Peer !== 'function') {
       setConnectionStatus('PeerJS could not load. Check your internet connection and reload.', 'error');
@@ -5171,10 +5978,17 @@
     setConnectionStatus('Opening your room and preparing automatic network discovery…');
     const needsAutomaticPlayerId = !playerId || storageGet('remoteChessFreshRoomCode') === playerId;
     const requestedPlayerId = playerId || generateShortPlayerId();
-    peer = new Peer(requestedPlayerId, {
+    let peerServerOptions;
+    try {
+      peerServerOptions = getPeerServerOptions();
+    } catch (error) {
+      setConnectionStatus(error.message, 'error');
+      return;
+    }
+    peer = new Peer(requestedPlayerId, Object.assign({
       debug: 2,
       config: network.config
-    });
+    }, peerServerOptions));
 
     let initialPeerOpenHandled = false;
     peerStartupTimer = window.setTimeout(function () {
@@ -5234,7 +6048,7 @@
       if (gameId && gameStarted && !gameOver && savedOpponentId) {
         el.toConnectID.value = savedOpponentId;
         if (playerId < savedOpponentId) {
-          setConnectionStatus('Your saved game is ready. Reconnecting with ' + savedOpponentId + '…', 'ready');
+          setConnectionStatus('Your match is ready. Reconnecting with ' + savedOpponentId + '…', 'ready');
           window.setTimeout(function () {
             if (gameStarted && !gameOver && (!connection || !connection.open)) {
               connectToOpponent(savedOpponentId);
@@ -5244,8 +6058,8 @@
           el.abandonSavedGameButton.hidden = false;
           el.reconnectNowButton.hidden = false;
           el.reconnectNowButton.disabled = false;
-          setConnectionStatus('Your saved game is restored. Waiting for your friend to reconnect…', 'ready');
-          el.boardHint.textContent = 'Waiting for your friend to reconnect. You can leave this saved game at any time.';
+          setConnectionStatus('Waiting for your friend to reconnect…', 'ready');
+          el.boardHint.textContent = 'Waiting for your friend to reconnect. You can reconnect manually.';
         }
       } else {
         setConnectionStatus('Your room is ready. Game traffic connects directly to the other browser.', 'ready');
@@ -5253,6 +6067,12 @@
     });
 
     peer.on('connection', function (conn) {
+      const incomingPassphrase = getActiveMatchPassphrase();
+      if (incomingPassphrase.length < 12) {
+        setE2eeBanner('error', 'Incoming connection rejected. Enter the shared passphrase first.');
+        try { conn.close(); } catch (error) {}
+        return;
+      }
       if (isRoomResetting) {
         try { conn.close(); } catch (error) {}
         return;
@@ -5262,15 +6082,17 @@
         conn.close();
         return;
       }
+      if (gameOver && gameId && completedOpponentId && conn.peer !== completedOpponentId) {
+        conn.close();
+        return;
+      }
       if (connection && connection !== conn) {
-        if ((connection.open || connection.isNativeFallback) &&
-            gameOver && !gameStarted) {
+        if (gameOver && !gameStarted &&
+            conn.peer === (completedOpponentId || opponentId)) {
           const completedConnection = connection;
           connection = null;
           connectionRole = null;
           try { completedConnection.close(); } catch (error) {}
-          clearActiveGameSession();
-          opponentId = '';
         } else if (connectionRole === 'outgoing' && connection.peer === conn.peer) {
           // The same deterministic glare rule applies whether either
           // PeerJS channel is still pending or both have already opened.
@@ -5279,11 +6101,15 @@
             return;
           }
           const staleOutgoing = connection;
+          clearConnectionAttemptTimer();
+          pendingChallenge = null;
+          incomingChallenge = null;
+          if (el.incomingChallengePrompt) el.incomingChallengePrompt.hidden = true;
           connection = null;
           connectionRole = null;
+          updatePreGameControls();
           try { staleOutgoing.close(); } catch (error) {}
-        } else if (gameId && opponentId === conn.peer &&
-                   (connection.open || connection.isNativeFallback)) {
+        } else if (gameId && opponentId === conn.peer && gameStarted && !gameOver) {
           const staleConnection = connection;
           connection = null;
           connectionRole = null;
@@ -5302,26 +6128,16 @@
     });
 
     peer.on('disconnected', function () {
-      if (isRoomResetting || !peer || peer.destroyed || peerReconnectTimer !== null) return;
-      setConnectionStatus('Reconnecting to the connection service…');
-      const reconnectPeer = peer;
-      const delay = Math.min(1000 * Math.pow(2, peerReconnectAttempts), 15000);
-      peerReconnectAttempts += 1;
-      peerReconnectTimer = window.setTimeout(function () {
-        peerReconnectTimer = null;
-        if (isRoomResetting || peer !== reconnectPeer || !peer || peer.destroyed || peer.open) return;
-        try {
-          peer.reconnect();
-        } catch (error) {
-          console.error('Peer reconnect failed:', error);
-          setConnectionStatus('Could not reconnect. Reload this page to try again.', 'error');
-        }
-      }, delay);
+      schedulePeerSignalingReconnect();
     });
 
     peer.on('error', function (error) {
       if (isRoomResetting || !peer || peer.destroyed) return;
       console.error('PeerJS error:', error);
+      if (initialPeerOpenHandled && !peer.open &&
+          ['network', 'socket-error', 'server-error'].includes(error.type)) {
+        schedulePeerSignalingReconnect();
+      }
       if (!connection && !incomingChallenge && !pendingChallenge) {
         el.connectButton.disabled = false;
       }
@@ -5369,7 +6185,7 @@
       }
 
       const message = messages[error.type] || 'Something went wrong while connecting. Please try again.';
-      if (connection && !connection.open &&
+      if (connection && !connection.open && !e2eeSecurityError &&
           ['peer-unavailable', 'network', 'socket-error', 'webrtc'].includes(error.type)) {
         if (error.type === 'webrtc') {
           startNativeFallbackFromConnection(connection, 'PeerJS provider WebRTC error');
@@ -5398,6 +6214,9 @@
 
   window.addEventListener('beforeunload', function () {
     persistGameSession();
+    if (e2eeSession) e2eeSession.destroy();
+    if (el.matchPassphrase) el.matchPassphrase.value = '';
+    matchPassphraseInMemory = '';
     nativeSignalDisabled = true;
     if (peerReconnectTimer !== null) window.clearTimeout(peerReconnectTimer);
     peerReconnectTimer = null;
