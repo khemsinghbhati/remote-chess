@@ -24,6 +24,31 @@
     return key === 'myID' || key === 'remoteChessFreshRoomCode' ||
       (typeof key === 'string' && key.indexOf('remoteChessGame:') === 0);
   }
+  function migrateLegacyCasualStorage() {
+    try {
+      const legacyKeys = ['myID', 'remoteChessFreshRoomCode', 'remoteChessMuted'];
+      for (let index = 0; index < window.localStorage.length; index += 1) {
+        const key = window.localStorage.key(index);
+        if (key && key.indexOf('remoteChessGame:') === 0) legacyKeys.push(key);
+      }
+      legacyKeys.forEach(function (oldKey) {
+        const value = window.localStorage.getItem(oldKey);
+        if (value === null) return;
+        const casualKey = 'remoteChessCasual:' + oldKey;
+        if (window.localStorage.getItem(casualKey) === null) {
+          window.localStorage.setItem(casualKey, value);
+        }
+        window.localStorage.removeItem(oldKey);
+      });
+    } catch (error) {
+      console.warn('Could not preserve older Casual recovery data:', error);
+    }
+  }
+  // This runs even when a player opens the Secure room directly rather than
+  // entering through the home page. Move old Casual-only keys out of the
+  // generic namespace before Zero-Trace cleanup removes those generic keys.
+  migrateLegacyCasualStorage();
+
   function clearZeroTraceStorageArtifacts() {
     try {
       window.localStorage.removeItem('myID');
