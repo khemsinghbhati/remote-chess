@@ -8,6 +8,7 @@ const root = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 
 const rootIndex = read('index.html');
+const secureConnect = read('connect.html');
 const casualConnect = read('casual/connect.html');
 const casualCode = read('casual/connecter.js');
 const casualCss = read('casual/style.css');
@@ -52,15 +53,25 @@ const headerStart = rootIndex.indexOf('<header class="site-header">');
 const headerEnd = rootIndex.indexOf('</header>', headerStart);
 const sponsorButtonIndex = rootIndex.indexOf('class="sponsor-header-button"');
 assert.ok(headerStart >= 0 && sponsorButtonIndex > headerStart && sponsorButtonIndex < headerEnd,
-  'the Sponsor call-to-action is visible in the homepage header');
-assert.ok(rootIndex.includes('href="https://github.com/sponsors/khemsinghbhati"') &&
+  'the Buy me a coffee call-to-action is visible in the homepage header');
+for (const [label, page] of [['secure', secureConnect], ['casual', casualConnect]]) {
+  const roomHeaderStart = page.indexOf('<header class="app-header">');
+  const roomHeaderEnd = page.indexOf('</header>', roomHeaderStart);
+  const roomButtonIndex = page.indexOf('class="sponsor-header-button"');
+  assert.ok(roomHeaderStart >= 0 && roomButtonIndex > roomHeaderStart && roomButtonIndex < roomHeaderEnd,
+    `the Buy me a coffee call-to-action is visible in the ${label} room header`);
+}
+assert.ok(rootIndex.includes('> Buy me a coffee') &&
+          rootIndex.includes('href="https://github.com/sponsors/khemsinghbhati"') &&
           rootIndex.includes('target="_blank"') && rootIndex.includes('rel="noopener noreferrer"'),
-  'the header Sponsor button opens the GitHub Sponsors page safely');
+  'the Buy me a coffee button opens the GitHub Sponsors page safely');
+assert.ok(secureConnect.includes('> Buy me a coffee') && casualConnect.includes('> Buy me a coffee'),
+  'both chess-room headers use the Buy me a coffee label');
 assert.ok(!rootIndex.includes('github.com/sponsors/khemsinghbhati/button') &&
           !rootIndex.includes('sponsor-callout'),
   'the small embedded Sponsor iframe is removed from the footer');
 assert.ok(rootCss.includes('.sponsor-header-button') &&
           rootCss.includes('#e5ff40') && rootCss.includes('0 0 30px rgba(178, 255, 42, .3)'),
-  'the Sponsor button has a bright neon treatment and visible glow');
+  'the Buy me a coffee button has a bright neon treatment and visible glow');
 
 console.log('Mode navigation and Casual theme regression checks passed.');
