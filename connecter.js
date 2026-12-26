@@ -895,10 +895,29 @@
   }
 
   function flushE2EEQueue() {
-    if (!e2eeVerified || !connection || !connection.open) return;
+    if (!e2eeVerified || !connection || !connection.open) return Promise.resolve();
+    const activeConnection = connection;
     const queued = e2eePendingPackets.splice(0, e2eePendingPackets.length);
-    queued.forEach(function (packet) { queueEncryptedApplicationPacket(packet, connection); });
+    queued.forEach(function (packet) {
+      queueEncryptedApplicationPacket(packet, activeConnection);
+    });
     setE2eeBanner('verified', 'Verified & encrypted');
+    return e2eeSendChain;
+  }
+
+  function startPendingChallengeTimeout(conn) {
+    clearConnectionAttemptTimer();
+    if (!conn || connection !== conn || !conn.open ||
+        connectionRole !== 'outgoing' || !pendingChallenge || !e2eeVerified) return;
+
+    connectionAttemptTimer = window.setTimeout(function () {
+      if (connection === conn && pendingChallenge && e2eeVerified) {
+        failPendingConnection(
+          conn,
+          'Your friend did not respond to the challenge. You can send another one.'
+        );
+      }
+    }, 60000);
   }
 
   function resumeMatchAfterE2EE() {
@@ -942,7 +961,10 @@
     if (el.e2eeVerificationControls) el.e2eeVerificationControls.hidden = true;
     if (el.e2eeSafetyCode) el.e2eeSafetyCode.textContent = '----';
     if (el.e2eeConfirmButton) el.e2eeConfirmButton.disabled = true;
-    flushE2EEQueue();
+    const verifiedConnection = connection;
+    flushE2EEQueue().then(function () {
+      startPendingChallengeTimeout(verifiedConnection);
+    });
     resumeMatchAfterE2EE();
     updateControlAvailability();
   }
@@ -2378,6 +2400,7 @@
         (connection || (gameId && gameStarted && !gameOver))) return;
 
     if (message.type === 'OFFER') {
+      if (isRoomResetting || getActiveMatchPassphrase().length < 12) return;
       if (!payload.sdp || typeof payload.sdp.sdp !== 'string') return;
       if (connection && connection.open) return;
       if (connection && !connection.isNativeFallback) {
@@ -2758,11 +2781,6 @@
           failPendingConnection(conn, 'The challenge could not be sent. Please try again.');
           return;
         }
-        connectionAttemptTimer = window.setTimeout(function () {
-          if (connection === conn && pendingChallenge) {
-            failPendingConnection(conn, 'Your friend did not respond to the challenge. You can send another one.');
-          }
-        }, 60000);
       } else {
         setConnectionStatus('Connected to ' + opponentId + '. Waiting for the challenge details…', 'ready');
       }
@@ -2790,7 +2808,7 @@
       if (securityFailure) setE2eeBanner('error', 'Connection terminated: ' + securityFailure);
       else setE2eeBanner('idle', 'Connection lost. Reconnecting…');
       cancelActiveBoardInteractions();
-      if (!didOpen && !conn.isNativeFallback) {
+      if (!didOpen && !conn.isNativeFallback && !securityFailure) {
         startNativeFallbackFromConnection(conn, 'PeerJS data connection closed before opening');
         return;
       }
@@ -2824,15 +2842,49 @@
       }
 
       if (gameId && gameStarted && !gameOver) {
-        persistGameSession();
-        showGameView();
-        el.toConnectID.value = opponentId;
-        if (playerId > opponentId) {
-          el.reconnectNowButton.hidden = false;
-          el.reconnectNowButton.disabled = false;
+        if (securityFailure) {
+          // Keep the in-memory board intact, but return to the passphrase form.
+          // The failed secret was cleared by abortSecurityViolation(); the player
+          // must enter it again before starting a fresh authenticated handshake.
+          showConnectView();
+          el.toConnectID.value = opponentId;
+          el.toConnectID.disabled = false;
+          el.connectButton.disabled = false;
+          if (el.matchPassphrase) {
+            el.matchPassphrase.value = '';
+            el.matchPassphrase.focus();
+          }
+          setE2eeBanner(
+            'error',
+            'Security check failed. Re-enter the shared passphrase, then reconnect to resume this game.'
+          );
+          if (el.boardHint) el.boardHint.textContent = 'Your game is still in this tab’s memory. Re-enter the passphrase and reconnect.';
+        } else {
+          persistGameSession();
+          showGameView();
+          el.toConnectID.value = opponentId;
+          if (playerId > opponentId) {
+            el.reconnectNowButton.hidden = false;
+            el.reconnectNowButton.disabled = false;
+          }
         }
       } else if (gameOver && gameId) {
-        showGameView();
+        if (securityFailure) {
+          showConnectView();
+          el.toConnectID.value = opponentId;
+          el.toConnectID.disabled = false;
+          el.connectButton.disabled = false;
+          if (el.matchPassphrase) {
+            el.matchPassphrase.value = '';
+            el.matchPassphrase.focus();
+          }
+          setE2eeBanner(
+            'error',
+            'Security check failed. Re-enter the shared passphrase, then reconnect.'
+          );
+        } else {
+          showGameView();
+        }
       } else {
         showConnectView();
         opponentId = '';
@@ -4979,6 +5031,15 @@
   }
 
   function cancelE2EEVerification() {
+    // The connection close handler may no longer own this connection by the
+    // time closeActiveConnection() closes it, so release all pre-game locks here.
+    clearConnectionAttemptTimer();
+    pendingChallenge = null;
+    incomingChallenge = null;
+    if (el.incomingChallengePrompt) el.incomingChallengePrompt.hidden = true;
+    if (el.connectButton) el.connectButton.disabled = false;
+    updatePreGameControls();
+
     closeActiveConnection(null).then(function () {
       setE2eeBanner('idle', 'Passphrase required to connect.');
       setConnectionStatus('Disconnected.', 'ready');
@@ -4990,6 +5051,8 @@
       } else {
         showConnectView();
       }
+      if (el.connectButton) el.connectButton.disabled = false;
+      updatePreGameControls();
       updateControlAvailability();
     });
   }
