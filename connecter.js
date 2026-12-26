@@ -315,13 +315,15 @@
   }
 
   function updatePreGameControls() {
+    const liveMatchInMemory = !!(gameId && gameStarted && !gameOver);
     const handshakePending = !!(connection && connection.open &&
       activeMatchToken && !gameStarted && !gameOver);
     const locked = !!(pendingChallenge || incomingChallenge || handshakePending || gameStarted);
     el.timePresets.forEach(function (button) { button.disabled = locked; });
     el.customTimeButton.disabled = locked;
     el.preferredColour.disabled = locked;
-    el.toConnectID.disabled = locked;
+    el.toConnectID.readOnly = liveMatchInMemory;
+    el.toConnectID.disabled = locked && !liveMatchInMemory;
     if (locked) el.customTimeFields.hidden = true;
   }
 
@@ -836,9 +838,8 @@
       if (conn.open) sendE2EEHello(conn, generation);
       return session;
     }).catch(function (error) {
-      if (generation === e2eeGeneration) {
-        abortSecurityViolation(error && error.message ? error.message : 'Could not initialize Web Crypto.');
-      }
+      if (connection !== conn || generation !== e2eeGeneration) return null;
+      abortSecurityViolation(error && error.message ? error.message : 'Could not initialize Web Crypto.');
       return null;
     });
   }
@@ -846,8 +847,9 @@
   function sendE2EEHello(conn, generation) {
     if (e2eeHelloSent || e2eeHelloSending) return;
     const currentGeneration = typeof generation === 'number' ? generation : e2eeGeneration;
+    const sessionPromise = e2eeInitPromise;
     e2eeHelloSending = true;
-    Promise.resolve(e2eeInitPromise).then(function (session) {
+    Promise.resolve(sessionPromise).then(function (session) {
       if (!session || currentGeneration !== e2eeGeneration ||
           connection !== conn || !conn.open || e2eeHelloSent) {
         if (currentGeneration === e2eeGeneration) e2eeHelloSending = false;
@@ -857,7 +859,8 @@
       e2eeHelloSent = true;
       e2eeHelloSending = false;
     }).catch(function (error) {
-      if (currentGeneration === e2eeGeneration) e2eeHelloSending = false;
+      if (connection !== conn || currentGeneration !== e2eeGeneration) return;
+      e2eeHelloSending = false;
       abortSecurityViolation(error && error.message ? error.message : 'Could not send ECDH hello.');
     });
   }
@@ -865,14 +868,16 @@
   function sendEncryptedHandshakePacket(packet, conn) {
     const activeConnection = conn || connection;
     const generation = e2eeGeneration;
+    const activeSession = e2eeSession;
     e2eeSendChain = e2eeSendChain.then(async function () {
       if (!activeConnection || connection !== activeConnection || !activeConnection.open ||
-          generation !== e2eeGeneration || !e2eeSession || !e2eeSession.isReady()) return;
-      const envelope = await e2eeSession.encryptPacket(packet);
+          generation !== e2eeGeneration || !activeSession || !activeSession.isReady()) return;
+      const envelope = await activeSession.encryptPacket(packet);
       if (connection === activeConnection && activeConnection.open && generation === e2eeGeneration) {
         activeConnection.send(envelope);
       }
     }).catch(function (error) {
+      if (connection !== activeConnection || generation !== e2eeGeneration) return;
       abortSecurityViolation('Encryption failed: ' + (error && error.message ? error.message : 'unknown error'));
     });
     return e2eeSendChain;
@@ -881,14 +886,16 @@
   function queueEncryptedApplicationPacket(packet, conn) {
     const activeConnection = conn || connection;
     const generation = e2eeGeneration;
+    const activeSession = e2eeSession;
     e2eeSendChain = e2eeSendChain.then(async function () {
       if (!activeConnection || connection !== activeConnection || !activeConnection.open ||
-          generation !== e2eeGeneration || !e2eeVerified || !e2eeSession) return;
-      const envelope = await e2eeSession.encryptPacket(packet);
+          generation !== e2eeGeneration || !e2eeVerified || !activeSession) return;
+      const envelope = await activeSession.encryptPacket(packet);
       if (connection === activeConnection && activeConnection.open && generation === e2eeGeneration && e2eeVerified) {
         activeConnection.send(envelope);
       }
     }).catch(function (error) {
+      if (connection !== activeConnection || generation !== e2eeGeneration) return;
       abortSecurityViolation('Encrypted send failed: ' + (error && error.message ? error.message : 'unknown error'));
     });
     return e2eeSendChain;
@@ -969,20 +976,25 @@
     updateControlAvailability();
   }
 
-  async function handleEncryptedTransport(conn, rawPacket) {
-    if (connection !== conn) return;
+  async function handleEncryptedTransport(conn, rawPacket, generation) {
+    const currentGeneration = typeof generation === 'number' ? generation : e2eeGeneration;
+    if (connection !== conn || currentGeneration !== e2eeGeneration) return;
     if (!rawPacket || typeof rawPacket !== 'object') throw new Error('Malformed data-channel packet');
-    const session = await e2eeInitPromise;
-    if (!session || connection !== conn) throw new Error('E2EE session initialization failed');
+    const sessionPromise = e2eeInitPromise;
+    const session = await sessionPromise;
+    if (connection !== conn || currentGeneration !== e2eeGeneration) return;
+    if (!session) throw new Error('E2EE session initialization failed');
 
     if (rawPacket.type === 'e2ee-hello') {
       if (e2eePeerHelloReceived || e2eeVerified) throw new Error('Duplicate ECDH hello rejected');
       const safetyCode = await session.establish(rawPacket.pub);
+      if (connection !== conn || currentGeneration !== e2eeGeneration) return;
       e2eePeerHelloReceived = true;
       if (el.e2eeSafetyCode) el.e2eeSafetyCode.textContent = safetyCode;
       if (el.e2eeVerificationControls) el.e2eeVerificationControls.hidden = false;
       setE2eeBanner('pending', 'Compare the safety code with your friend.');
       await sendEncryptedHandshakePacket({ type: 'e2ee-ready' }, conn);
+      if (connection !== conn || currentGeneration !== e2eeGeneration) return;
       return;
     }
 
@@ -993,10 +1005,12 @@
     try {
       packet = await session.decryptPacket(rawPacket);
     } catch (error) {
+      if (connection !== conn || currentGeneration !== e2eeGeneration) return;
       throw new Error(e2eePeerReady ?
         'Encrypted packet authentication or sequence check failed' :
         'Passphrase mismatch or tampered key-confirmation packet');
     }
+    if (connection !== conn || currentGeneration !== e2eeGeneration) return;
     if (!packet || typeof packet !== 'object' || typeof packet.type !== 'string') {
       throw new Error('Malformed decrypted packet');
     }
@@ -2140,6 +2154,7 @@
 
   function launchNativeFallback() {
     if (!nativeFallbackPending) return;
+    if (isRoomResetting || e2eeSecurityError || getActiveMatchPassphrase().length < 12) return;
     if (nativeSignalDisabled) {
       failNativeFallbackWait(nativeFallbackPending.targetId);
       return;
@@ -2189,8 +2204,8 @@
   }
 
   function startNativeFallbackFromConnection(conn, reason) {
-    if (!conn || connection !== conn || conn.open || conn.isNativeFallback ||
-        nativeFallbackAttempted) return false;
+    if (isRoomResetting || e2eeSecurityError || !conn || connection !== conn ||
+        conn.open || conn.isNativeFallback || nativeFallbackAttempted) return false;
 
     const targetId = conn.peer || opponentId;
     const appRole = connectionRole || 'outgoing';
@@ -2226,6 +2241,7 @@
     let localDescriptionSent = false;
     let dataChannel = null;
     let closed = false;
+    let closeEventEmitted = false;
 
     const pc = new RTCPeerConnection(getIceConfiguration().config);
     const nativeConn = {
@@ -2260,6 +2276,10 @@
         nativeConnections.delete(connectionId);
         try { if (dataChannel) dataChannel.close(); } catch (error) {}
         try { pc.close(); } catch (error) {}
+        if (!closeEventEmitted) {
+          closeEventEmitted = true;
+          nativeConn.emit('close');
+        }
       },
       createOffer: async function () {
         nativeConn._createDataChannel();
@@ -2358,9 +2378,16 @@
         nativeConn.emit('error', error);
       };
       dataChannel.onclose = function () {
-        if (closed) return;
+        // A local close() sets closed before the browser dispatches onclose.
+        // Both local and remote closes must still drive the common cleanup path.
+        closed = true;
         nativeConn.open = false;
-        nativeConn.emit('close');
+        nativeConnections.delete(connectionId);
+        try { pc.close(); } catch (error) {}
+        if (!closeEventEmitted) {
+          closeEventEmitted = true;
+          nativeConn.emit('close');
+        }
       };
     }
 
@@ -2416,6 +2443,11 @@
       const nativeConn = createNativeRtcConnection(remoteId, payload.connectionId);
       nativeConnections.set(payload.connectionId, nativeConn);
       attachConnection(nativeConn, appRole);
+      if (e2eeSecurityError || connection !== nativeConn) {
+        nativeConnections.delete(payload.connectionId);
+        try { nativeConn.close(); } catch (error) {}
+        return;
+      }
       nativeConn.acceptOffer(payload.sdp).catch(function (error) {
         console.error('Native WebRTC answer failed:', error);
         if (connection === nativeConn) {
@@ -2576,6 +2608,18 @@
   }
 
   function attachConnection(conn, role) {
+    const liveMatchInMemory = !!(gameId && gameStarted && !gameOver);
+    const expectedOpponentId = opponentId;
+    if (liveMatchInMemory && conn.peer !== expectedOpponentId) {
+      try { conn.close(); } catch (error) {}
+      setConnectionStatus('Reconnect using the original opponent code to resume this match.', 'error');
+      return;
+    }
+    if (role === 'incoming' && !liveMatchInMemory) {
+      clearConnectionAttemptTimer();
+      pendingChallenge = null;
+      incomingChallenge = null;
+    }
     if (gameId && gameStarted && !gameOver) {
       gameSyncReady = false;
       stopResumeRetryLoop();
@@ -2596,9 +2640,7 @@
     clearConnectionAttemptTimer();
     connection = conn;
     connectionRole = role;
-    opponentId = conn.peer || '';
-    beginE2EEHandshake(conn);
-    attachPeerConnectionDiagnostics(conn);
+    opponentId = liveMatchInMemory ? expectedOpponentId : (conn.peer || '');
     setConnectionStatus('Connecting…');
 
     let didOpen = false;
@@ -2633,7 +2675,7 @@
       }, delay);
     }
     connectionAttemptTimer = window.setTimeout(function () {
-      if (connection !== conn || conn.open) return;
+      if (connection !== conn || conn.open || e2eeSecurityError) return;
       if (!conn.isNativeFallback) {
         startNativeFallbackFromConnection(conn, 'PeerJS route timed out');
       } else {
@@ -2649,7 +2691,7 @@
       console.info('Remote Chess ICE state:', state);
       if (state === 'checking') {
         setConnectionStatus('Finding a network route to your friend…');
-      } else if (state === 'failed') {
+      } else if (state === 'failed' && !e2eeSecurityError) {
         if (!conn.isNativeFallback) {
           startNativeFallbackFromConnection(conn, 'PeerJS ICE state failed');
         } else {
@@ -2761,6 +2803,12 @@
       addChatMessage('Remote Chess', '──────── New game ────────', 'system');
       window.setTimeout(function () { reportSelectedIceRoute(conn); }, 700);
 
+      if (connectionRole === 'incoming') {
+        clearConnectionAttemptTimer();
+        pendingChallenge = null;
+        updatePreGameControls();
+      }
+
       if (connectionRole === 'outgoing') {
         const offer = {
           id: makeRequestId('challenge'),
@@ -2788,9 +2836,12 @@
 
     conn.on('data', function (rawPacket) {
       if (connection !== conn) return;
+      const generation = e2eeGeneration;
       e2eeReceiveChain = e2eeReceiveChain.then(function () {
-        return handleEncryptedTransport(conn, rawPacket);
+        if (connection !== conn || generation !== e2eeGeneration) return;
+        return handleEncryptedTransport(conn, rawPacket, generation);
       }).catch(function (error) {
+        if (connection !== conn || generation !== e2eeGeneration) return;
         abortSecurityViolation(error && error.message ? error.message : 'Encrypted packet validation failed');
       });
     });
@@ -2921,6 +2972,7 @@
       if (connection !== conn) return;
       if (didOpen) monitorTransportState('failed');
       if (!didOpen) {
+        if (e2eeSecurityError) return;
         if (!conn.isNativeFallback) {
           startNativeFallbackFromConnection(conn, 'PeerJS connection error before opening');
         } else {
@@ -2933,6 +2985,13 @@
         setConnectionStatus('The connection encountered a network error. Try reconnecting.', 'error');
       }
     });
+
+    // Listeners are installed before E2EE setup can fail and close the
+    // transport synchronously (for example, when Web Crypto is unavailable).
+    if (connection !== conn) return;
+    attachPeerConnectionDiagnostics(conn);
+    beginE2EEHandshake(conn);
+    if (e2eeSecurityError || connection !== conn) return;
   }
 
   function connectToOpponent(rawId) {
@@ -2948,6 +3007,11 @@
       el.connectError.classList.add('visible');
       el.toConnectID.setAttribute('aria-invalid', 'true');
       el.toConnectID.focus();
+      return;
+    }
+    if (gameId && gameStarted && !gameOver && targetId !== opponentId) {
+      el.toConnectID.value = opponentId;
+      setConnectionStatus('This unfinished match can only reconnect to its original opponent.', 'error');
       return;
     }
     if (targetId === playerId) {
@@ -3006,6 +3070,8 @@
         break;
 
       case 'challenge': {
+        clearConnectionAttemptTimer();
+        pendingChallenge = null;
         if (connectionRole !== 'incoming' || packet.protocol !== 4 ||
             typeof packet.challengeId !== 'string' ||
             !/^[A-Za-z0-9_-]{8,100}$/.test(packet.challengeId)) {
@@ -3148,8 +3214,15 @@
       case 'timeout':
         if (gameStarted && !gameOver && packet.gameId === gameId &&
             GameClock.isEnabled() &&
-            (packet.losingColor === 'w' || packet.losingColor === 'b') &&
-            game.turn() === packet.losingColor) {
+            packet.losingColor === sideCode(otherColour(myColour))) {
+          if (game.turn() !== packet.losingColor) {
+            // A newer move may already have arrived. Do not apply a stale
+            // timeout to a position where the opponent is no longer to move.
+            gameSyncReady = false;
+            clockAwaitingReconciliation = true;
+            sendPacket({ type: 'sync-request', gameId: gameId });
+            break;
+          }
           GameClock.setExpired(packet.losingColor);
           finishOnTimeout(packet.losingColor, false);
         }
@@ -3483,7 +3556,30 @@
       return;
     }
 
-    if (gameOver || !gameStarted) return;
+    if (gameOver) {
+      // A move already in flight when a terminal result was committed must not
+      // disappear silently; return the terminal snapshot so both boards agree.
+      if (gameResult && connection && connection.open) {
+        sendPacket({
+          type: 'resume-rejected',
+          gameId: gameId,
+          reason: 'game-ended',
+          winner: gameResult.winner,
+          resultType: gameResult.resultType || 'external',
+          message: gameResult.message,
+          fen: game.fen(),
+          history: game.history(),
+          currentPly: currentPly,
+          timeControl: { minutes: selectedTimeControl.minutes, increment: selectedTimeControl.increment },
+          clockState: GameClock.snapshot()
+        });
+      }
+      return;
+    }
+    if (!gameStarted) {
+      sendPacket({ type: 'sync-request', gameId: gameId });
+      return;
+    }
     if (packet.ply !== currentPly + 1 ||
         game.turn() !== sideCode(otherColour(myColour))) {
       gameSyncReady = false;
@@ -4892,6 +4988,24 @@
   }
 
   function onClockTimeout(losingColor) {
+    if (!gameStarted || gameOver || !gameId) return;
+
+    // Only the player whose own clock reaches zero declares a timeout.
+    // The other browser has only an estimate of that clock; pause and ask its
+    // owner for an authoritative position/clock snapshot instead.
+    if (losingColor !== sideCode(myColour)) {
+      GameClock.stop();
+      gameSyncReady = false;
+      clockAwaitingReconciliation = true;
+      setConnectionStatus('Checking the opponent’s clock with their browser…', 'ready');
+      if (el.boardHint) el.boardHint.textContent = 'The opponent’s clock appears to have expired. Waiting for their authoritative clock and position.';
+      updateControlAvailability();
+      if (connection && connection.open && e2eeVerified) {
+        sendPacket({ type: 'sync-request', gameId: gameId });
+      }
+      return;
+    }
+
     finishOnTimeout(losingColor, true);
   }
 
@@ -4976,6 +5090,8 @@
   function acceptIncomingChallenge() {
     if (!incomingChallenge || !connection || !connection.open) return;
     const challenge = incomingChallenge;
+    clearConnectionAttemptTimer();
+    pendingChallenge = null;
     // Acknowledge before mutating UI/global state so a failed send leaves the
     // invitation available for retry instead of half-accepting the challenge.
     if (!sendPacket({
@@ -5738,8 +5854,13 @@
             return;
           }
           const staleOutgoing = connection;
+          clearConnectionAttemptTimer();
+          pendingChallenge = null;
+          incomingChallenge = null;
+          if (el.incomingChallengePrompt) el.incomingChallengePrompt.hidden = true;
           connection = null;
           connectionRole = null;
+          updatePreGameControls();
           try { staleOutgoing.close(); } catch (error) {}
         } else if (gameId && opponentId === conn.peer && gameStarted && !gameOver) {
           const staleConnection = connection;
@@ -5817,7 +5938,7 @@
       }
 
       const message = messages[error.type] || 'Something went wrong while connecting. Please try again.';
-      if (connection && !connection.open &&
+      if (connection && !connection.open && !e2eeSecurityError &&
           ['peer-unavailable', 'network', 'socket-error', 'webrtc'].includes(error.type)) {
         if (error.type === 'webrtc') {
           startNativeFallbackFromConnection(connection, 'PeerJS provider WebRTC error');
