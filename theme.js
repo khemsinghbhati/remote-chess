@@ -17,7 +17,7 @@
       button.setAttribute('aria-label', isDark ? 'Switch to light mode' : 'Switch to dark mode');
     });
     const themeColor = document.querySelector('meta[name="theme-color"]');
-    if (themeColor) themeColor.setAttribute('content', isDark ? '#111a16' : '#f8f5ed');
+    if (themeColor) themeColor.setAttribute('content', isDark ? '#0c1510' : '#f5f7f2');
   }
 
   buttons.forEach(function (button) {

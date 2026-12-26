@@ -1346,3 +1346,8 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   .help-final-actions { flex-direction: column; }
   .help-final-actions .button { width: 100%; }
 }
+
+:root[data-theme="dark"] .help-hero {
+  background: linear-gradient(135deg, #17251d, #1d3225);
+  border-color: #365541;
+}

@@ -8,7 +8,7 @@ Remote Chess lets two people play in their browsers with live clocks, move histo
 
 ## Choose your mode
 
-Both players must use the same mode.
+Both players must use the same mode. On the hosted site, Casual opens the standard room and Secure opens the dedicated Security-branch room.
 
 | | Casual | Secure |
 | --- | --- | --- |
