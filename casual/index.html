@@ -15,11 +15,14 @@
 
   <main class="landing-wrap">
     <header class="site-header">
-      <a class="brand" href="index.html" aria-label="Remote Chess home">
+      <a class="brand" href="../index.html" aria-label="Remote Chess home">
         <span class="brand-mark" aria-hidden="true">♞</span>
         <span>remote<span class="brand-soft">chess</span></span>
       </a>
-      <a class="text-link" href="help.html">Need a little help? <span aria-hidden="true">↗</span></a>
+      <div class="header-actions">
+        <a class="text-link" href="help.html">Need a little help? <span aria-hidden="true">↗</span></a>
+        <button class="button button-quiet button-small theme-toggle" type="button" data-theme-toggle aria-pressed="false">☾ Dark mode</button>
+      </div>
     </header>
 
     <section class="hero">
@@ -116,5 +119,6 @@
       });
     }());
   </script>
+  <script src="../theme.js"></script>
 </body>
 </html>
